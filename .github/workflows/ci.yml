@@ -5,12 +5,6 @@ on:
     branches:
       - main
       - develop
-      - feat/*
-      - fix/*
-      - sec/*
-      - chore/*
-      - ci/*
-      - refactor/*
     paths:
       - "*.qml"
       - "components/**"
@@ -30,10 +24,15 @@ on:
       - "tests/**"
       - ".github/workflows/ci.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Backend Test & Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: omawarden
@@ -63,7 +62,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Run test suite
-        run: cargo test --all-targets
+        run: timeout --kill-after=10s 300s cargo test --all-targets
 
   backend-macos:
     name: Backend macOS Test & Lint

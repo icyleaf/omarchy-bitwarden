@@ -22,11 +22,11 @@ All implementation and bugfix tasks must follow a strict branch-and-PR workflow 
      ```bash
      ./scripts/test-all.sh
      ```
-   - Or run individual backend checks:
+   - Or run individual backend checks (wrap `cargo test` with `timeout` so interactive/PTY tests fail fast instead of hanging):
      ```bash
      cargo fmt --check
      cargo clippy --all-targets --all-features -- -D warnings
-     XDG_RUNTIME_DIR=/tmp cargo test
+     XDG_RUNTIME_DIR=/tmp timeout --kill-after=10s 180s cargo test
      ```
 
 3. **Commit with Conventional Commits**:
