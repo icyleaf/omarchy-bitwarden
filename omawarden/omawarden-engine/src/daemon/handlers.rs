@@ -791,31 +791,38 @@ pub fn handle_client_with_peer(
                 .and_then(|v| v.as_str());
 
             if let Some(q) = query {
-                if let Some(item) = state.vault_mgr.find_item(q, None) {
-                    let totp_seed = item
-                        .login
-                        .as_ref()
-                        .and_then(|l| l.get("totp"))
-                        .and_then(|v| v.as_str());
-                    if let Some(seed) = totp_seed {
-                        if let Some(res) = crate::totp::generate_totp(seed, None, 6, 30) {
-                            json!({
-                                "ok": true,
-                                "code": res.code,
-                                "ttl": res.ttl,
-                                "period": res.period,
-                                "lock_generation": session.map(|s| s.generation),
-                                "id": item.id,
-                                "name": item.name
-                            })
+                match state.vault_mgr.find_item(q, None) {
+                    Some(item) if crate::vault::passwords_hidden(&item) => json!({
+                        "ok": false,
+                        "error": crate::vault::hidden_password_error(&item)
+                    }),
+                    Some(item) => {
+                        let totp_seed = item
+                            .login
+                            .as_ref()
+                            .and_then(|l| l.get("totp"))
+                            .and_then(|v| v.as_str());
+                        if let Some(seed) = totp_seed {
+                            if let Some(res) = crate::totp::generate_totp(seed, None, 6, 30) {
+                                json!({
+                                    "ok": true,
+                                    "code": res.code,
+                                    "ttl": res.ttl,
+                                    "period": res.period,
+                                    "lock_generation": session.map(|s| s.generation),
+                                    "id": item.id,
+                                    "name": item.name
+                                })
+                            } else {
+                                json!({ "ok": false, "error": "Item has invalid TOTP configuration" })
+                            }
                         } else {
-                            json!({ "ok": false, "error": "Item has invalid TOTP configuration" })
+                            json!({ "ok": false, "error": format!("Item '{}' has no TOTP configured", item.name) })
                         }
-                    } else {
-                        json!({ "ok": false, "error": format!("Item '{}' has no TOTP configured", item.name) })
                     }
-                } else {
-                    json!({ "ok": false, "error": format!("Item '{}' not found in vault", q) })
+                    None => {
+                        json!({ "ok": false, "error": format!("Item '{}' not found in vault", q) })
+                    }
                 }
             } else if let Some(sec) = secret {
                 if let Some(res) = crate::totp::generate_totp(sec, None, 6, 30) {

@@ -18,6 +18,7 @@ const HIDDEN_HISTORY_PASSWORD: &str = "old-s3cr3t";
 const HIDDEN_FIELD_VALUE: &str = "hidden-field-value";
 const VISIBLE_FIELD_VALUE: &str = "visible-value";
 const PERSONAL_PASSWORD: &str = "personal-pw";
+const PERSONAL_TOTP_SEED: &str = "GEZDGNBVGY3TQOJQ";
 
 struct Daemon(Child);
 impl Drop for Daemon {
@@ -167,6 +168,7 @@ impl TestEnv {
                     "login": {
                         "username": enc(&user_key, "me"),
                         "password": enc(&user_key, PERSONAL_PASSWORD),
+                        "totp": enc(&user_key, PERSONAL_TOTP_SEED),
                         "uris": []
                     },
                     "fields": [],
@@ -346,4 +348,53 @@ fn hidden_passwords_are_withheld_from_every_read_surface() {
     );
     let personal_field = env.run_cli(&["vault", "get", "personal-1", "-f", "password", "--json"]);
     assert!(personal_field.status.success());
+
+    // 8. `totp` must report the permission error, not a missing/malformed seed.
+    for args in [
+        vec!["totp", "org-cipher-1"],
+        vec!["totp", "org-cipher-1", "--copy"],
+    ] {
+        let totp = env.run_cli(&args);
+        let totp_stdout = stdout_of(&totp);
+        assert!(
+            !totp.status.success(),
+            "{} must fail closed: {totp_stdout}",
+            args.join(" ")
+        );
+        assert_withholds_secrets(&args.join(" "), &totp_stdout);
+        let error = serde_json::from_str::<Value>(&totp_stdout)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        assert!(
+            error.to_lowercase().contains("hidden"),
+            "expected a hidden-password permission error from '{args:?}', got: {totp_stdout}"
+        );
+    }
+
+    // 9. The daemon `totp` action (used by `totp --stdin` queries) answers the same way.
+    let daemon_totp = ipc(
+        &socket,
+        json!({ "action": "totp", "query": "org-cipher-1" }),
+    );
+    assert_eq!(daemon_totp["ok"], false, "unexpected: {daemon_totp}");
+    assert!(
+        daemon_totp["error"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .contains("hidden"),
+        "expected a hidden-password permission error, got: {daemon_totp}"
+    );
+
+    // 10. Personal ciphers keep generating TOTP codes.
+    let personal_totp = env.run_cli(&["totp", "personal-1"]);
+    assert!(
+        personal_totp.status.success(),
+        "personal totp failed: {}",
+        stdout_of(&personal_totp)
+    );
+    let personal_totp_body: Value = serde_json::from_str(&stdout_of(&personal_totp)).unwrap();
+    assert_eq!(personal_totp_body["ok"], true);
+    assert_eq!(personal_totp_body["code"].as_str().unwrap().len(), 6);
 }
