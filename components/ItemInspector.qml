@@ -116,6 +116,15 @@ ScrollView {
     return match ? match[1] : ""
   }
 
+  // Organization ciphers may carry viewPassword=false (collection hidePasswords,
+  // ADR-0038). The engine withholds the secret itself; the UI must not offer
+  // reveal/copy affordances for it either.
+  function canViewPasswords(target) {
+    if (!target) return false
+    if (!target.organization_id) return true
+    return target.view_password !== false
+  }
+
   function getFaviconUrl(item) {
     if (!showWebsiteIcons) return ""
     if (!item) return ""
@@ -730,7 +739,7 @@ ScrollView {
 
           // Divider (if username and password)
           Rectangle {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.username && inspectorRoot.item.login.password)
+            visible: inspectorRoot.canViewPasswords(inspectorRoot.item) && Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.username && inspectorRoot.item.login.password)
             Layout.fillWidth: true
             height: 1
             color: inspectorRoot.borderColor
@@ -738,7 +747,7 @@ ScrollView {
 
           // Password
           RowLayout {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.password)
+            visible: inspectorRoot.canViewPasswords(inspectorRoot.item) && Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.password)
             Layout.fillWidth: true
             spacing: 8
 
