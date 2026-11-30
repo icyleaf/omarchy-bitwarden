@@ -2301,6 +2301,9 @@ pub fn decrypt_sync_ciphers_with_context(
         let org_name_opt = org_id_opt
             .as_ref()
             .and_then(|oid| org_names.get(oid).cloned());
+        let is_org = org_id_opt.as_deref().is_some_and(|s| !s.is_empty());
+        let (_, view_password, _, _) = crate::vault::extract_cipher_permissions(c, is_org);
+        let hide_passwords = is_org && !view_password;
 
         let collection_ids = c
             .get("collectionIds")
@@ -2618,6 +2621,15 @@ pub fn decrypt_sync_ciphers_with_context(
             }
         }
 
+        // Withhold hidden password material before search tokens are derived so
+        // `hidePasswords` ciphers cannot leak secrets through list/get/search.
+        if hide_passwords {
+            if let Some(login) = login_val.as_mut() {
+                crate::vault::redact_hidden_login(login);
+            }
+            crate::vault::redact_hidden_field_values(&mut fields_decrypted);
+        }
+
         // Attachments metadata
         let mut attachments_decrypted = Vec::new();
         if let Some(att_arr) = c.get("attachments").and_then(|v| v.as_array()) {
@@ -2829,7 +2841,6 @@ pub fn decrypt_sync_ciphers_with_context(
 
         let search_text = search_tokens.join(" ");
 
-        let is_org = org_id_opt.as_deref().is_some_and(|s| !s.is_empty());
         let (edit, view_password, can_delete, can_restore) =
             crate::vault::extract_cipher_permissions(c, is_org);
 
@@ -3147,6 +3158,78 @@ mod tests {
         assert_eq!(items[0].sub_title, "Bob Acme");
         assert!(items[0].identity.is_some());
         assert!(items[0].search_text.contains("acme global"));
+    }
+
+    #[test]
+    fn sync_decrypt_withholds_hidden_password_material_for_org_ciphers() {
+        let user_key = SymmetricCryptoKey::from_raw_bytes(&[21u8; 64]).unwrap();
+        let raw_org_key = [22u8; 64];
+        let org_key = SymmetricCryptoKey::from_raw_bytes(&raw_org_key).unwrap();
+        let enc_org_key =
+            encrypt_test_string(std::str::from_utf8(&raw_org_key).unwrap_or(""), &user_key);
+        let organizations = vec![json!({
+            "id": "org-hidden",
+            "name": "Acme Hidden",
+            "key": format!("2.{}", &enc_org_key[2..]),
+        })];
+        let ciphers = vec![json!({
+            "id": "org-hidden-1",
+            "type": 1,
+            "organizationId": "org-hidden",
+            "name": encrypt_test_string("Shared DB", &org_key),
+            "edit": true,
+            "viewPassword": false,
+            "login": {
+                "username": encrypt_test_string("db_user", &org_key),
+                "password": encrypt_test_string("org-secret", &org_key),
+                "totp": encrypt_test_string("JBSWY3DPEHPK3PXP", &org_key),
+                "uris": []
+            },
+            "fields": [
+                {
+                    "name": encrypt_test_string("api_key", &org_key),
+                    "value": encrypt_test_string("field-secret", &org_key),
+                    "type": 1
+                },
+                {
+                    "name": encrypt_test_string("env", &org_key),
+                    "value": encrypt_test_string("prod", &org_key),
+                    "type": 0
+                }
+            ],
+            "passwordHistory": [{
+                "password": encrypt_test_string("older-secret", &org_key),
+                "lastUsedDate": "2025-01-01T00:00:00Z"
+            }]
+        })];
+
+        let items =
+            decrypt_sync_ciphers_with_context(&ciphers, &[], &organizations, &user_key, None);
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert!(item.edit);
+        assert!(!item.view_password);
+        let login = item.login.as_ref().unwrap();
+        assert_eq!(login["password"], Value::Null);
+        assert_eq!(login["totp"], Value::Null);
+        assert_eq!(login["password_history"], json!([]));
+        assert_eq!(login["username"], "db_user");
+        assert_eq!(item.fields[0]["value"], json!(""));
+        assert_eq!(item.fields[1]["value"], "prod");
+
+        let rendered = format!(
+            "{} {}",
+            item.search_text,
+            serde_json::to_string(item).unwrap()
+        );
+        for secret in [
+            "org-secret",
+            "older-secret",
+            "field-secret",
+            "JBSWY3DPEHPK3PXP",
+        ] {
+            assert!(!rendered.contains(secret), "leaked '{secret}': {rendered}");
+        }
     }
 
     #[test]

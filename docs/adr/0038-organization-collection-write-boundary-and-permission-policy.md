@@ -4,6 +4,8 @@
 
 Accepted — supersedes ADR-0033 Section 3 (Organization Read-Only Guard) and ADR-0036 Section 4's blanket Organization read-only statement.
 
+Revised: added the hidden-password read redaction invariant and the `hidePasswords` create semantics in Section 2.
+
 ## Context
 
 Under ADR-0033 and ADR-0036, Omawarden and the Quickshell **Overlay** blocked every mutation on **Organization**-owned **Ciphers** with a blanket `"Organization ciphers are read-only."` error. While safe as an initial guard, this prevented members of Bitwarden and Vaultwarden **Organizations** from pinning personal **Favorites** or **Folders** onto shared Ciphers, creating or editing shared credentials, transferring personal Ciphers into an Organization, reassigning **Collections**, or managing **Attachments** on writable Organization Ciphers.
@@ -28,6 +30,8 @@ Unlock all six User-scope Organization mutations while keeping Admin Console rou
 ### 2. Fail-Closed Permission & Cryptographic Invariants
 - **Fail-Closed Cache Defaults**: Persist `edit`, `view_password`, `can_delete`, and `can_restore` on `VaultItem` (default `true` for personal Ciphers; fail-closed `false` for Organization Ciphers whenever absent in cached JSON). Parse `readOnly` (default `true`), `hidePasswords` (default `true`), and `manage` (default `false`) on cached Collections.
 - **`edit: true && view_password: false` Policy**: Fail closed and reject full content edits (`PUT /ciphers/{id}`), Attachment V2 mutations, and Collection reassignment with explicit permission errors, while continuing to permit per-user Favorite/Folder updates via `PUT /ciphers/{id}/partial`.
+- **Hidden-Password Read Redaction**: Organization Ciphers with `view_password == false` withhold secret material before it reaches any consumer: `login.password` and `login.totp` become `null`, `passwordHistory` is emptied, and Hidden (Type 1) Custom Field values are blanked — mirroring `bitwarden/clients` (`CipherResponse` / `LoginResponse`). Redaction runs before search tokens are derived, so `list`, `search`, `get_item`, `vault get`, field selectors, and clipboard copy share one fail-closed boundary, and selectors targeting withheld material return an explicit permission error. The **Overlay** additionally hides the password reveal/copy affordances when `view_password` is false.
+- **`hidePasswords` Create Semantics**: Creating a Cipher in a `hidePasswords` Collection remains gated on write permission alone (`!read_only || manage`), matching Bitwarden clients and server. The creator may store a secret they cannot read back, and later content edits still require `edit && view_password`; this asymmetry is intentional rather than a permission bypass.
 - **Strict Key Isolation**: Resolve Organization symmetric keys through a dedicated fail-closed `resolve_org_key` helper with zero `user_key` fallback. Always emit `encryptedFor = userId`, unwrap/wrap `cipher.key` strictly with `org_key` on Organization writes, and pass cached `organizations` and `enc_private_key` when re-decrypting cached Organization writes.
 - **Attachment Safety on Share**: Permit sharing modern personal Ciphers carrying keyed Attachments (`attachment.key != null`) by re-wrapping `cipher.key` in place from `user_key` to `org_key`; fail closed on legacy unkeyed Attachments (`attachment.key == null`) and legacy no-`cipher.key` Ciphers carrying Attachments.
 
@@ -43,6 +47,7 @@ Unlock all six User-scope Organization mutations while keeping Admin Console rou
 - Enables full User-scope Organization collaboration across Daemon, CLI, and Overlay without compromising zero-knowledge key isolation.
 - Pre-upgrade local caches fail closed automatically until the next sync populates server permission flags.
 - Per-user Favorite and Folder organization works seamlessly on read-only Organization Ciphers.
+- Members restricted by `hidePasswords` can still add credentials to shared Collections without being able to read them, matching Bitwarden behavior.
 
 ### Negative / Trade-offs
 - Users with `"Can edit, except passwords"` (`edit: true, viewPassword: false`) cannot edit non-secret fields on those Ciphers from Omawarden until a dedicated hidden-field-preserving edit path is introduced.

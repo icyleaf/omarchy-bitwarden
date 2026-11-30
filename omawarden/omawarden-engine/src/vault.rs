@@ -520,6 +520,10 @@ fn lookup_custom_field(item: &VaultItem, query: &str) -> Result<ResolvedVaultFie
         ));
     };
 
+    if passwords_hidden(item) && field.get("type").and_then(Value::as_i64) == Some(1) {
+        return Err(hidden_password_error(item));
+    }
+
     let name = field
         .get("name")
         .and_then(Value::as_str)
@@ -640,6 +644,11 @@ pub fn resolve_vault_get_field(
                 "Field '{}' is only valid for login ciphers (cipher '{}' is type '{}').",
                 normalized, item.name, item.type_name
             ));
+        }
+        if matches!(normalized.as_str(), "password" | "totp" | "totp_secret")
+            && passwords_hidden(item)
+        {
+            return Err(hidden_password_error(item));
         }
         let login = item.login.as_ref();
         return match normalized.as_str() {
@@ -906,6 +915,9 @@ pub fn resolve_copy_field(
             ("username".to_string(), u, false)
         }
         CopyFieldSelector::Totp => {
+            if passwords_hidden(item) {
+                return Err(hidden_password_error(item));
+            }
             let seed = item
                 .login
                 .as_ref()
@@ -1000,9 +1012,15 @@ pub fn resolve_copy_field(
             };
 
             let is_sensitive = found_field_type == 1;
+            if is_sensitive && passwords_hidden(item) {
+                return Err(hidden_password_error(item));
+            }
             (found_field_name, field_value, is_sensitive)
         }
         CopyFieldSelector::Password => {
+            if passwords_hidden(item) {
+                return Err(hidden_password_error(item));
+            }
             let pwd = item
                 .login
                 .as_ref()
@@ -1014,6 +1032,9 @@ pub fn resolve_copy_field(
         }
         CopyFieldSelector::Default => match item.type_name.as_str() {
             "login" => {
+                if passwords_hidden(item) {
+                    return Err(hidden_password_error(item));
+                }
                 let pwd = item
                     .login
                     .as_ref()
@@ -1048,6 +1069,9 @@ pub fn resolve_copy_field(
                 false,
             ),
             _ => {
+                if passwords_hidden(item) {
+                    return Err(hidden_password_error(item));
+                }
                 let val = item
                     .login
                     .as_ref()
@@ -1072,6 +1096,50 @@ pub fn resolve_copy_field(
         value,
         sensitive,
     })
+}
+
+/// Returns true when the Cipher belongs to an Organization and the acting user
+/// may not view its passwords (`hidePasswords` aggregated to
+/// `viewPassword: false`, ADR-0038). Personal Ciphers always return false.
+fn passwords_hidden(item: &VaultItem) -> bool {
+    item.organization_id
+        .as_deref()
+        .is_some_and(|org| !org.is_empty())
+        && !item.view_password
+}
+
+/// Actionable permission error for withheld password material.
+fn hidden_password_error(item: &VaultItem) -> String {
+    format!(
+        "Passwords are hidden (viewPassword is false) on Organization cipher '{}'.",
+        item.name
+    )
+}
+
+/// Withholds password material from a decrypted Login payload.
+///
+/// Mirrors Bitwarden clients, which null `password` and `totp` and drop
+/// `passwordHistory` when `viewPassword === false`.
+pub(crate) fn redact_hidden_login(login: &mut Value) {
+    if let Some(obj) = login.as_object_mut() {
+        obj.insert("password".to_string(), Value::Null);
+        obj.insert("totp".to_string(), Value::Null);
+        obj.insert("password_history".to_string(), json!([]));
+        obj.insert("passwordHistory".to_string(), json!([]));
+    }
+}
+
+/// Blanks Hidden (Type 1) Custom Field values, matching Bitwarden's CLI, which
+/// redacts hidden field values under `viewPassword === false`.
+pub(crate) fn redact_hidden_field_values(fields: &mut [Value]) {
+    for field in fields {
+        let Some(obj) = field.as_object_mut() else {
+            continue;
+        };
+        if obj.get("type").and_then(Value::as_i64) == Some(1) {
+            obj.insert("value".to_string(), json!(""));
+        }
+    }
 }
 
 pub(crate) fn extract_cipher_permissions(raw: &Value, is_org: bool) -> (bool, bool, bool, bool) {
@@ -3237,6 +3305,15 @@ impl VaultManager {
                         .filter_map(|v| v.as_str().map(|s| s.to_string()))
                         .collect::<Vec<_>>()
                 });
+            let is_org = organization_id.as_deref().is_some_and(|s| !s.is_empty());
+            let (_, view_password, _, _) = extract_cipher_permissions(raw, is_org);
+            let hide_passwords = is_org && !view_password;
+            // Withhold secret material before deriving search tokens so hidden
+            // passwords and field values never become a search oracle (ADR-0038).
+            let mut fields = fields;
+            if hide_passwords {
+                redact_hidden_field_values(&mut fields);
+            }
             let created_at = raw
                 .get("created_at")
                 .or_else(|| raw.get("creationDate"))
@@ -3310,10 +3387,8 @@ impl VaultManager {
                 None
             };
 
-            let is_org = organization_id.as_deref().is_some_and(|s| !s.is_empty());
             let (edit, view_password, can_delete, can_restore) =
                 extract_cipher_permissions(raw, is_org);
-
             parsed.push(VaultItem {
                 id,
                 name,
@@ -3335,7 +3410,12 @@ impl VaultManager {
                 can_delete,
                 can_restore,
                 login: if item_type == 1 {
-                    raw.get("login").cloned()
+                    raw.get("login").cloned().map(|mut login| {
+                        if hide_passwords {
+                            redact_hidden_login(&mut login);
+                        }
+                        login
+                    })
                 } else {
                     None
                 },
