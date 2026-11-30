@@ -441,6 +441,9 @@ where
         Err(error) if copy => return Err(error),
         Err(_) => return Ok(TotpOutput::standalone(query)),
     };
+    if passwords_hidden(&found.item) {
+        return Err(hidden_password_error(&found.item));
+    }
     if copy && found.scope.is_none() {
         return Err("Could not verify the clipboard source session.".to_string());
     }
@@ -461,10 +464,15 @@ where
 pub fn resolve_totp_from_daemon(query: &str, copy: bool) -> Result<Option<TotpOutput>, String> {
     let Some(reply) =
         crate::daemon::send_daemon_request(&json!({ "action": "totp", "query": query }))
-            .filter(|reply| reply["ok"] == true)
     else {
         return Ok(None);
     };
+    if reply["ok"] != true {
+        return match reply["error"].as_str().filter(|e| !e.is_empty()) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(None),
+        };
+    }
     let scope = reply["lock_generation"]
         .as_u64()
         .map(crate::clipboard::ClipboardScope::Session);
@@ -1101,7 +1109,7 @@ pub fn resolve_copy_field(
 /// Returns true when the Cipher belongs to an Organization and the acting user
 /// may not view its passwords (`hidePasswords` aggregated to
 /// `viewPassword: false`, ADR-0038). Personal Ciphers always return false.
-fn passwords_hidden(item: &VaultItem) -> bool {
+pub(crate) fn passwords_hidden(item: &VaultItem) -> bool {
     item.organization_id
         .as_deref()
         .is_some_and(|org| !org.is_empty())
@@ -1109,7 +1117,7 @@ fn passwords_hidden(item: &VaultItem) -> bool {
 }
 
 /// Actionable permission error for withheld password material.
-fn hidden_password_error(item: &VaultItem) -> String {
+pub(crate) fn hidden_password_error(item: &VaultItem) -> String {
     format!(
         "Passwords are hidden (viewPassword is false) on Organization cipher '{}'.",
         item.name
