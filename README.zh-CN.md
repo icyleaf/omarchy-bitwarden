@@ -1,7 +1,7 @@
 # omarchy-bitwarden
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org/)
+[![QML](https://img.shields.io/badge/QML-Qt%206-41cd52.svg)](https://www.qt.io/)
 [![Omarchy](https://img.shields.io/badge/Omarchy-Plugin-8b5cf6.svg)](https://github.com/omarchy)
 [![Language: English](https://img.shields.io/badge/Language-English-blue.svg)](README.md)
 
@@ -136,12 +136,12 @@ yay -S omawarden-bin
 paru -S omawarden-git
 ```
 
-*(其他 Linux 发行版用户可前往 [GitHub Releases](https://github.com/icyleaf/omarchy-bitwarden/releases) 直接下载预编译二进制，置入 `$PATH` 即可使用)。*
+*(其他 Linux 发行版用户可前往 [Omawarden Engine 发行版](https://github.com/omawarden/omawarden/releases) 直接下载预编译二进制，置入 `$PATH` 即可使用)。*
 
 ### 2. 通过 Omarchy CLI 安装并启用插件
 
 ```bash
-omarchy plugin add https://github.com/icyleaf/omarchy-bitwarden.git --enable
+omarchy plugin add https://github.com/omawarden/omarchy-bitwarden-plugin.git --enable
 ```
 
 ### 3. 配置全局快捷键与窗口规则（在 `~/.config/hypr/bindings.lua` 中配置）
@@ -170,6 +170,15 @@ o.window({ class = "org.quickshell", title = "^Bitwarden$" }, {
 - **`[ AUR: omawarden-bin ]` / `[ AUR: omawarden-git ]`**：由 pacman/AUR 包管理器托管。当有新版本时，点击 `Update (AUR)` 会调用浮动终端启动 paru/yay 执行系统包更新。
 - **`[ System ]`**：非 Arch Linux 系统上通过系统环境变量 `$PATH` 运行手动放置的独立预编译二进制文件。
 - **开发分支更新抑制**：当运行 `omawarden-git` 或带有 `-dev` 后缀的开发版本时，会自动静默常规稳定版更新弹窗，防止误降级。
+
+## 仓库边界
+
+- **本仓库**：Omarchy Shell 的 Overlay 插件、manifest、QML 测试与插件发布工具。
+- **[`omawarden/omawarden`](https://github.com/omawarden/omawarden)**：纯 Rust 引擎与 CLI、其发布流程与 AUR 打包。
+- **[`omawarden/omawarden-app`](https://github.com/omawarden/omawarden-app)**：独立桌面客户端。
+- **[`omawarden/home`](https://github.com/omawarden/home)**：架构决策、术语表、Agent 约定与贡献指南。
+
+插件 ID `icyleaf.bitwarden`、插件路径、XDG 路径、Keyring 条目与守护进程协议均为稳定契约。
 
 ## 更新与卸载
 
@@ -513,18 +522,15 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
    git checkout -b <type>/<short-description>
    # 类型前缀：feat/, fix/, chore/, refactor/, sec/
    ```
-2. **本地验证**：在提交前确保代码格式化、Lint 检查和测试全部通过：
+2. **本地验证**：在提交前确保 QML Lint、静态检查与 QML 测试套件全部通过：
    ```bash
-   cd omawarden
-   cargo fmt --check
-   cargo clippy --all-targets --all-features -- -D warnings
-   XDG_RUNTIME_DIR=/tmp cargo test
+   ./scripts/test-all.sh
    ```
-   *(可选)* 如果已安装 [`mise`](https://mise.jdx.dev/)，可直接使用 `mise run build` 或 `mise run dev-deploy-full` 进行本地联调与部署。
-3. **提交信息规范**：编写符合 Conventional Commits 规范的 Commit（如 `feat(daemon): ...`、`fix(ui): ...`）。
+   *(可选)* 如果已安装 [`mise`](https://mise.jdx.dev/)，可直接使用 `mise run test` 或 `mise run dev-deploy-plugin` 进行本地联调与部署。
+3. **提交信息规范**：编写符合 Conventional Commits 规范的 Commit（如 `feat(ui): ...`、`fix(overlay): ...`）。
 4. **向 `develop` 提交 PR**：创建 Pull Request 并指定基准分支（base branch）为 `develop`。
 
-完整开发与贡献细节请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
+引擎与 CLI 的改动请提交到 [`omawarden/omawarden`](https://github.com/omawarden/omawarden)。完整开发与贡献细节请参阅 `omawarden/home` 中统一的 [CONTRIBUTING.md](https://github.com/omawarden/home/blob/main/CONTRIBUTING.md)。
 
 ---
 

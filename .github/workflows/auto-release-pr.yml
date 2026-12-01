@@ -32,23 +32,12 @@ jobs:
             echo "is_bump=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Generate CLI Changelog
-        if: steps.check.outputs.is_bump == 'true'
-        uses: orhun/git-cliff-action@4a4a951bc43fafe41cd2348d181853f52356bee7 # v4.4.2
-        with:
-          config: cliff.toml
-          args: --tag-pattern "^omawarden-v?[0-9].*" --include-path "omawarden/**" --unreleased
-        env:
-          OUTPUT: /tmp/cli_changelog.md
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Generate Plugin Changelog
         if: steps.check.outputs.is_bump == 'true'
         uses: orhun/git-cliff-action@4a4a951bc43fafe41cd2348d181853f52356bee7 # v4.4.2
         with:
           config: cliff.toml
-          args: --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --exclude-path "omawarden/**" --unreleased
+          args: --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --unreleased
         env:
           OUTPUT: /tmp/plugin_changelog.md
           GITHUB_REPO: ${{ github.repository }}
@@ -67,20 +56,6 @@ jobs:
 
           This PR was automatically created upon detecting a `bump:` commit on `develop`. Here's a summary of the changes included in this release:
 
-          ## Omawarden CLI
-          BODY_EOF
-          sed -i 's/^          //' /tmp/pr_body.md
-
-          if [ -s /tmp/cli_changelog.md ]; then
-            cat /tmp/cli_changelog.md >> /tmp/pr_body.md
-          else
-            echo "_No unreleased changes for Omawarden CLI._" >> /tmp/pr_body.md
-          fi
-
-          cat << 'BODY_EOF' >> /tmp/pr_body.md
-
-          ---
-
           ## Omarchy Bitwarden Plugin
           BODY_EOF
           sed -i 's/^          //' /tmp/pr_body.md
@@ -95,7 +70,7 @@ jobs:
 
           ---
           > [!NOTE]
-          > Merging this PR into `main` will automatically trigger tags and release builds.
+          > Merging this PR into `main` will automatically trigger the plugin tag and release build.
           > Please merge using **Merge commit** to preserve Git history between `develop` and `main`.
           BODY_EOF
           sed -i 's/^          //' /tmp/pr_body.md

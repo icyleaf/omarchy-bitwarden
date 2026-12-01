@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Static Zero-Hardcode CI Gate (Spec #291 / ADR 0026 / docs/agents/ui.md)
+Static Zero-Hardcode CI Gate (Spec #291 / ADR 0026 / home docs/agents/ui.md)
 
 Enforces zero-hardcoded palettes across components/*.qml and OmarchyBitwarden.qml:
 1. File-location rule: Bare hex colors (#[0-9a-fA-F]{3,8}) and numeric Qt.rgba(...)

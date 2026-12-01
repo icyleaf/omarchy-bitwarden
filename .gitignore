@@ -8,7 +8,6 @@ htmlcov/
 .scratch/
 config.json
 data.json
+dist/
 target/
 bin/
-dist/
-AGENTS.md

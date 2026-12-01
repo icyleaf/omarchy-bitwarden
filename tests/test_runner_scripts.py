@@ -30,7 +30,6 @@ class RunnerFixture:
         self.scripts_dir = self.root / "scripts"
         self.tests_dir = self.root / "tests"
         self.components_dir = self.root / "components"
-        self.omawarden_dir = self.root / "omawarden"
         self.bin_dir = tmpdir / "bin"
         self.logs_dir = tmpdir / "logs"
 
@@ -38,7 +37,6 @@ class RunnerFixture:
             self.scripts_dir,
             self.tests_dir / "stubs",
             self.components_dir,
-            self.omawarden_dir,
             self.bin_dir,
             self.logs_dir,
         ):
@@ -76,9 +74,7 @@ class RunnerFixture:
 
         self.qml_log = self.logs_dir / "qml6.log"
         self.hyprctl_log = self.logs_dir / "hyprctl.log"
-        self.cargo_log = self.logs_dir / "cargo.log"
         self.install_qml6_stub()
-        self.install_cargo_stub()
 
     def install_qml6_stub(
         self,
@@ -130,23 +126,6 @@ exit 0
 """,
         )
 
-    def install_cargo_stub(self, *, hang_on_test: bool = False) -> None:
-        test_branch = (
-            'if [ "${1:-}" = "test" ]; then\n'
-            '  echo "running test daemon::tests::simulated_stuck_env_lock ..."\n'
-            "  exec sleep 30\n"
-            "fi\n"
-            if hang_on_test
-            else ""
-        )
-        write_executable(
-            self.bin_dir / "cargo",
-            f"""#!/usr/bin/env bash
-printf 'ARGS=%s XDG_RUNTIME_DIR=%s\\n' "$*" "${{XDG_RUNTIME_DIR:-<unset>}}" >> "{self.cargo_log}"
-{test_branch}exit 0
-""",
-        )
-
     def base_env(self, extra: dict[str, str | None] | None = None) -> dict[str, str]:
         env = os.environ.copy()
         for key in (
@@ -156,7 +135,6 @@ printf 'ARGS=%s XDG_RUNTIME_DIR=%s\\n' "$*" "${{XDG_RUNTIME_DIR:-<unset>}}" >> "
             "WAYLAND_DISPLAY",
             "DISPLAY",
             "QML_TEST_TIMEOUT",
-            "CARGO_TEST_TIMEOUT",
         ):
             env.pop(key, None)
 
@@ -422,9 +400,9 @@ class TestFullRunnerContract(unittest.TestCase):
             self.assertIn("offscreen", proc.stdout)
             self.assertIn("--workspace", proc.stdout)
             self.assertIn("QML_HYPRLAND_WORKSPACE", proc.stdout)
-            self.assertFalse(fx.cargo_log.exists(), "--help must not run cargo")
+            self.assertFalse(fx.qml_log.exists(), "--help must not run QML suites")
 
-    def test_full_runner_runs_parallel_cargo_and_forwards_workspace_to_qml_runner(self) -> None:
+    def test_full_runner_forwards_workspace_and_skips_engine_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fx = RunnerFixture(Path(tmp))
             fx.install_hyprctl_stub()
@@ -443,36 +421,11 @@ class TestFullRunnerContract(unittest.TestCase):
                 timeout=15,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-
-            cargo_calls = fx.cargo_log.read_text(encoding="utf-8")
-            self.assertIn("ARGS=test --all-targets", cargo_calls)
-            self.assertNotIn("--test-threads=1", cargo_calls)
+            self.assertNotIn("cargo", proc.stdout.lower(), "engine tests belong to the engine repository")
 
             hypr_calls = fx.hyprctl_log.read_text(encoding="utf-8").strip().splitlines()
             self.assertIn("special:full-suite silent", hypr_calls[0])
             self.assertIn("set_enabled(false)", hypr_calls[-1])
-
-    def test_full_runner_enforces_bounded_timeout_on_hung_cargo_suite(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            fx = RunnerFixture(Path(tmp))
-            fx.install_cargo_stub(hang_on_test=True)
-            env = fx.base_env({"CARGO_TEST_TIMEOUT": "1s"})
-
-            start = time.monotonic()
-            proc = subprocess.run(
-                [str(fx.scripts_dir / "test-all.sh")],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            elapsed = time.monotonic() - start
-            self.assertNotEqual(proc.returncode, 0, "Hung cargo test must fail non-zero")
-            self.assertLess(elapsed, 6.0, "Timeout guardrail must terminate hung cargo test promptly")
-            combined = f"{proc.stdout}\n{proc.stderr}"
-            self.assertIn("simulated_stuck_env_lock", combined)
-            self.assertIn("timed out", combined.lower())
-
 
 if __name__ == "__main__":
     unittest.main()

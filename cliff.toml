@@ -10,7 +10,7 @@ body = """
 {% for commit in commits %}
 - {% if commit.scope %}**({{ commit.scope }})**: {% endif %}\
 {% if commit.breaking %}[**BREAKING**] {% endif %}\
-{{ commit.message | upper_first }} ([{{ commit.id | truncate(length=7, end="") }}]({{ "https://github.com/icyleaf/omarchy-bitwarden/commit/" ~ commit.id }}))\
+{{ commit.message | upper_first }} ([{{ commit.id | truncate(length=7, end="") }}]({{ "https://github.com/omawarden/omarchy-bitwarden-plugin/commit/" ~ commit.id }}))\
 {% endfor %}
 {% endfor %}\n
 """
@@ -82,7 +82,7 @@ protect_breaking_commits = true
 # Filter out the commits that are not matched by commit_parsers
 filter_commits = false
 # Regex for matching git tags
-tag_pattern = "^(omawarden|omarchy-bitwarden)-v?[0-9].*"
+tag_pattern = "^omarchy-bitwarden-v?[0-9].*"
 # Regex for skipping tags
 # skip_tags = ""
 # Regex for ignoring tags

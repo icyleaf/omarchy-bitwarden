@@ -1,7 +1,7 @@
 # omarchy-bitwarden
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org/)
+[![QML](https://img.shields.io/badge/QML-Qt%206-41cd52.svg)](https://www.qt.io/)
 [![Omarchy](https://img.shields.io/badge/Omarchy-Plugin-8b5cf6.svg)](https://github.com/omarchy)
 [![Language: 中文](https://img.shields.io/badge/Language-简体中文-green.svg)](README.zh-CN.md)
 
@@ -136,12 +136,12 @@ yay -S omawarden-bin
 paru -S omawarden-git
 ```
 
-*(Non-Arch distributions can download pre-built binaries directly from [GitHub Releases](https://github.com/icyleaf/omarchy-bitwarden/releases) and place them in your `$PATH`).*
+*(Non-Arch distributions can download pre-built binaries directly from [Omawarden Engine releases](https://github.com/omawarden/omawarden/releases) and place them in your `$PATH`).*
 
 ### 2. Install Plugin via Omarchy CLI
 
 ```bash
-omarchy plugin add https://github.com/icyleaf/omarchy-bitwarden.git --enable
+omarchy plugin add https://github.com/omawarden/omarchy-bitwarden-plugin.git --enable
 ```
 
 ### 3. Bind Global Hotkey & Window Rule (in `~/.config/hypr/bindings.lua`)
@@ -170,6 +170,15 @@ Omarchy Bitwarden seamlessly identifies and manages the active engine source in 
 - **`[ AUR: omawarden-bin ]` / `[ AUR: omawarden-git ]`**: Active when installed via pacman/AUR. Offers channel-aware one-click update actions (`Update (AUR)`) that launch your terminal AUR helper (`paru` or `yay`).
 - **`[ System ]`**: Active on non-Arch distributions when running a standalone pre-compiled binary located in your system `$PATH` (e.g. `/usr/local/bin/omawarden`).
 - **Development Suppression**: Development builds (e.g. `0.8.0-dev` or VCS revisions from `omawarden-git`) automatically suppress standard release update notifications to prevent downgrade prompts.
+
+## Repository Boundaries
+
+- **This repository**: the Omarchy Shell Overlay, its manifest, QML tests and plugin release tooling.
+- **[`omawarden/omawarden`](https://github.com/omawarden/omawarden)**: the pure-Rust engine and CLI, their releases and AUR packaging.
+- **[`omawarden/omawarden-app`](https://github.com/omawarden/omawarden-app)**: the standalone desktop client.
+- **[`omawarden/home`](https://github.com/omawarden/home)**: architecture decisions, glossary, agent conventions and contribution guidance.
+
+The plugin ID `icyleaf.bitwarden`, the plugin path, XDG paths, Keyring entries and the daemon protocol are stable contracts.
 
 ## Update & Uninstall
 
@@ -513,18 +522,15 @@ We welcome contributions of all kinds! To ensure smooth collaboration and automa
    git checkout -b <type>/<short-description>
    # Types: feat/, fix/, chore/, refactor/, sec/
    ```
-2. **Local Verification**: Ensure formatting, lints, and tests pass before committing:
+2. **Local Verification**: Ensure QML lints, static gates and the QML test suites pass before committing:
    ```bash
-   cd omawarden
-   cargo fmt --check
-   cargo clippy --all-targets --all-features -- -D warnings
-   XDG_RUNTIME_DIR=/tmp cargo test
+   ./scripts/test-all.sh
    ```
-   *(Optional)* If you use [`mise`](https://mise.jdx.dev/), you can run `mise run build` or `mise run dev-deploy-full` for local testing.
-3. **Conventional Commits**: Write clear commit messages following Conventional Commits (e.g., `feat(daemon): ...`, `fix(ui): ...`).
+   *(Optional)* If you use [`mise`](https://mise.jdx.dev/), you can run `mise run test` or `mise run dev-deploy-plugin` for local testing and deployment.
+3. **Conventional Commits**: Write clear commit messages following Conventional Commits (e.g., `feat(ui): ...`, `fix(overlay): ...`).
 4. **Submit PR against `develop`**: Open your Pull Request targeting the `develop` branch.
 
-For complete development details, please see [CONTRIBUTING.md](CONTRIBUTING.md).
+Engine and CLI changes belong in [`omawarden/omawarden`](https://github.com/omawarden/omawarden). For complete development details, please see the canonical [CONTRIBUTING.md](https://github.com/omawarden/home/blob/main/CONTRIBUTING.md) in `omawarden/home`.
 
 ---
 
