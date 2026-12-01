@@ -1,7 +1,7 @@
 # omarchy-bitwarden
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org/)
+[![QML](https://img.shields.io/badge/QML-Qt%206-41cd52.svg)](https://www.qt.io/)
 [![Omarchy](https://img.shields.io/badge/Omarchy-Plugin-8b5cf6.svg)](https://github.com/omarchy)
 [![Language: 中文](https://img.shields.io/badge/Language-简体中文-green.svg)](README.zh-CN.md)
 
@@ -28,7 +28,7 @@ Powered by a dedicated pure Rust engine (`omawarden`), `omarchy-bitwarden` deliv
 | **System Quick Unlock**         | **Native Polkit / Biometrics integration** (unlock via fingerprint or system password after soft-lock; user key retained in `mlock` memory; wiped on hard lock/suspend) | Desktop biometrics (requires heavy Electron app resident) | None (always prompts for master password) |
 | **Desktop Theming & Palette**   | **Dynamic Adaptive Theming (`Commons.Color` + `StatusPalette`)** (zero hardcoded colors; seamless dark/light switching; WCAG contrast compliant) | Standard Dark/Light toggle         | None (terminal only)                                                         |
 | **Mutual TLS (mTLS)**          | **Native client cert authentication (PKCS#12 / PEM)**                | Requires system proxy configuration | None |
-| **Runtime Dependencies**       | **100% standalone binary** (Zero external deps)                      | Full Chromium/Node runtime         | Node.js environment required                                                 |
+| **Runtime Dependencies**       | **Single Rust binary** (no Node.js / Python / `bw` CLI; system `libsecret` + `wl-clipboard`) | Full Chromium/Node runtime         | Node.js environment required                                                 |
 
 ### Performance & Resource Benchmarks
 
@@ -70,7 +70,6 @@ The difference between them is not "CLI vs Desktop", but rather **the distinct d
 In the following scenarios, `rbw` holds clear advantages, allowing users to choose the best fit for their workflow:
 1. **Distribution Packaging & Maturity**: `rbw` is packaged in official repositories across Arch, Debian, Fedora, Alpine, NixOS, and macOS Homebrew for one-command installation. `omawarden` is primarily distributed via AUR and GitHub Releases, and is not yet in other official distribution repositories.
 2. **Headless & Server Compatibility**: `rbw` paired with `pinentry-curses` works seamlessly in pure TTYs, servers, or minimal Docker containers without Secret Service daemons. `omawarden` relies on system Secret Service keyrings for secure token persistence.
-3. **Interactive CLI Editing**: `rbw` provides `rbw edit` to open `$EDITOR` and modify vault items directly from the terminal. `omawarden` currently focuses on read, extract, copy, and generation workflows, and terminal-based vault item mutation is not yet supported (planned for future releases).
 
 ---
 
@@ -136,12 +135,12 @@ yay -S omawarden-bin
 paru -S omawarden-git
 ```
 
-*(Non-Arch distributions can download pre-built binaries directly from [GitHub Releases](https://github.com/icyleaf/omarchy-bitwarden/releases) and place them in your `$PATH`).*
+*(Non-Arch distributions can download pre-built binaries directly from [Omawarden Engine releases](https://github.com/omawarden/omawarden/releases) and place them in your `$PATH`).*
 
 ### 2. Install Plugin via Omarchy CLI
 
 ```bash
-omarchy plugin add https://github.com/icyleaf/omarchy-bitwarden.git --enable
+omarchy plugin add https://github.com/omawarden/omarchy-bitwarden-plugin.git --enable
 ```
 
 ### 3. Bind Global Hotkey & Window Rule (in `~/.config/hypr/bindings.lua`)
@@ -170,6 +169,15 @@ Omarchy Bitwarden seamlessly identifies and manages the active engine source in 
 - **`[ AUR: omawarden-bin ]` / `[ AUR: omawarden-git ]`**: Active when installed via pacman/AUR. Offers channel-aware one-click update actions (`Update (AUR)`) that launch your terminal AUR helper (`paru` or `yay`).
 - **`[ System ]`**: Active on non-Arch distributions when running a standalone pre-compiled binary located in your system `$PATH` (e.g. `/usr/local/bin/omawarden`).
 - **Development Suppression**: Development builds (e.g. `0.8.0-dev` or VCS revisions from `omawarden-git`) automatically suppress standard release update notifications to prevent downgrade prompts.
+
+## Repository Boundaries
+
+- **This repository**: the Omarchy Shell Overlay, its manifest, QML tests and plugin release tooling.
+- **[`omawarden/omawarden`](https://github.com/omawarden/omawarden)**: the pure-Rust engine and CLI, their releases and AUR packaging.
+- **[`omawarden/omawarden-app`](https://github.com/omawarden/omawarden-app)**: the standalone desktop client.
+- **[`omawarden/home`](https://github.com/omawarden/home)**: architecture decisions, glossary, agent conventions and contribution guidance.
+
+The plugin ID `icyleaf.bitwarden`, the plugin path, XDG paths, Keyring entries and the daemon protocol are stable contracts.
 
 ## Update & Uninstall
 
@@ -295,7 +303,7 @@ flowchart TD
 4. **Deterministic Master Key Zeroization (`zeroize`)**: All cryptographic keys (`SymmetricCryptoKey`), derived master keys, and intermediate crypto buffers implement `zeroize::ZeroizeOnDrop` to overwrite key memory with zeros upon drop. When the vault is locked, all decrypted vault records in daemon memory are immediately cleared and dropped.
 5. **Native FreeDesktop Secret Service Keyring Lifecycle**: Bearer tokens (`access_token`, `refresh_token`), API key secrets (`client_secret`), and active session tokens are stored securely inside the system Keyring (GNOME Keyring / KWallet / KeePassXC) via D-Bus Secret Service protocols. **The local cache file is a pure zero-knowledge ciphertext store with zero plaintext bearer tokens or master passwords on disk**. Immediate session destruction occurs on lock (<kbd>Ctrl</kbd>+<kbd>L</kbd>), screen-lock events (`hyprlock`/`swaylock`), or idle timeout.
 6. **Ephemeral Clipboard Auto-Clearing (30s TTL)**: When copying passwords, TOTP codes, card CVVs, or SSH private keys, sensitive values are piped directly to `wl-copy` without entering shell logs. A dedicated timer daemon automatically clears the Wayland clipboard after 30 seconds (configurable in Settings).
-7. **Zero External Runtime Dependencies**: 100% pure Rust binary. No external Node.js, Python, or official `bw` CLI binary is required at runtime.
+7. **No Node.js, Python or `bw` CLI at Runtime**: the engine and overlay ship as a single Rust binary. The packaged build still uses the system `libsecret` (Secret Service keyring) and `wl-clipboard` (`wl-copy`), plus optional `libfido2` for WebAuthn; there is no Electron, Node.js, Python or official `bw` CLI runtime.
 
 ---
 
@@ -467,7 +475,7 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 
 ### Phase 4: Completed (Vault Item Creation & In-Place Editing)
 
-- [x] In-place Inspector cipher editor (`CipherEditor.qml`) & Type Picker modal (<kbd>Ctrl</kbd>+<kbd>N</kbd>) for Login and Secure Note
+- [x] In-place Inspector cipher editor (`CipherEditor.qml`) & Type Picker modal (<kbd>Ctrl</kbd>+<kbd>N</kbd>) for all five personal cipher types (Login, Secure Note, Card, Identity, and SSH Key)
 - [x] Client-side cipher payload encryption (AES-256-CBC / HMAC) using user master key
 - [x] Bitwarden REST API POST `/ciphers` and PUT `/ciphers/{id}` integration with auto-session renewal
 - [x] Local zero-knowledge ciphertext cache and memory index synchronization upon creation and mutation
@@ -475,19 +483,28 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 - [x] Zero-argv stdin edit contract (`omawarden vault edit <target> --stdin --json`) preventing secret leakage in process arguments
 - [x] In-place item editing (credentials, notes, dynamic URI list, custom text/hidden/boolean fields, folder assignment)
 - [x] Dynamic custom fields support (Text, Hidden, and Boolean types with strict fail-closed deserialization)
-- [ ] Card and Identity creation & editing (planned for subsequent iteration)
+- [x] Full Card (6 fields) and Identity (18 fields including `address3`) creation & editing, plus SSH Key metadata editing (ADR 0036, Daemon Schema v3, Zero-Argv Rule 11)
 
-### Phase 5: In Progress (Vault Item Lifecycle, Trash & Deletion)
+### Phase 5: Completed (Vault Item Lifecycle, Trash & Deletion)
 
 - [x] CLI Trash inspection and search (`omawarden vault list --trash`, `vault search --trash`)
 - [x] Cipher restoration from Trash (`omawarden vault restore <target>`) with automatic cache/index reconciliation
 - [x] Scoped permanent deletion (`omawarden vault delete <target> --trash`)
-- [x] Overlay soft-delete and permanent delete confirmation modal (<kbd>Ctrl</kbd>+<kbd>D</kbd>)
-- [x] Quick favorite toggle (<kbd>Ctrl</kbd>+<kbd>B</kbd>, Inspector star icon, and Action Palette)
-- [x] Mixed-version daemon capability negotiation and fail-closed deserialization guard against data loss
-- [ ] Organization collection reassignment & shared cipher mutation
+- [x] Overlay soft-delete and permanent delete confirmation modal (<kbd>Ctrl</kbd>+<kbd>D</kbd>) across all five personal cipher types
+- [x] Quick favorite toggle (<kbd>Ctrl</kbd>+<kbd>B</kbd>, Inspector star icon, and Action Palette) across all five personal cipher types
+- [x] Mixed-version daemon capability negotiation (Schema v2 / v3) and fail-closed deserialization guard against data loss
 
-### Phase 6: Future (Desktop Automation & Biometrics)
+### Phase 6: In Progress (Bitwarden CLI Parity & Vault Management)
+
+- [x] Folder management (`list`, `create`, `edit`, `delete`) in CLI and Overlay
+- [x] Attachment upload & deletion (`omawarden attachment upload|delete`)
+- [x] Script-friendly single-item getter (`omawarden vault get <target> [--field ...]`) outputting clean stdout/JSON
+- [x] Login TOTP seed & URI match-rule editing in CLI (`vault edit`) and Overlay Inspector Form
+- [x] Vault export & import (encrypted JSON, plaintext JSON, CSV) via `omawarden vault export|import`
+- [x] Organization & Collection writes: create/edit/delete/restore shared ciphers, share and reassign Collections, permission-aware controls (ADR 0038)
+- [ ] Bitwarden Send (`omawarden send`) for ephemeral encrypted text & file sharing
+
+### Phase 7: Future (Desktop Automation & Biometrics)
 
 - [ ] Wayland auto-type / auto-fill integration (e.g. via `ydotool` / `wtype`)
 - [x] Quick biometric / PAM / Fingerprint system unlock (ADR 0025) — shipped in Phase 3.5 via polkit
@@ -504,18 +521,15 @@ We welcome contributions of all kinds! To ensure smooth collaboration and automa
    git checkout -b <type>/<short-description>
    # Types: feat/, fix/, chore/, refactor/, sec/
    ```
-2. **Local Verification**: Ensure formatting, lints, and tests pass before committing:
+2. **Local Verification**: Ensure QML lints, static gates and the QML test suites pass before committing:
    ```bash
-   cd omawarden
-   cargo fmt --check
-   cargo clippy --all-targets --all-features -- -D warnings
-   XDG_RUNTIME_DIR=/tmp cargo test
+   ./scripts/test-all.sh
    ```
-   *(Optional)* If you use [`mise`](https://mise.jdx.dev/), you can run `mise run build` or `mise run dev-deploy-full` for local testing.
-3. **Conventional Commits**: Write clear commit messages following Conventional Commits (e.g., `feat(daemon): ...`, `fix(ui): ...`).
+   *(Optional)* If you use [`mise`](https://mise.jdx.dev/), you can run `mise run test` or `mise run dev-deploy-plugin` for local testing and deployment.
+3. **Conventional Commits**: Write clear commit messages following Conventional Commits (e.g., `feat(ui): ...`, `fix(overlay): ...`).
 4. **Submit PR against `develop`**: Open your Pull Request targeting the `develop` branch.
 
-For complete development details, please see [CONTRIBUTING.md](CONTRIBUTING.md).
+Engine and CLI changes belong in [`omawarden/omawarden`](https://github.com/omawarden/omawarden). For complete development details, please see the canonical [CONTRIBUTING.md](https://github.com/omawarden/home/blob/main/CONTRIBUTING.md) in `omawarden/home`.
 
 ---
 

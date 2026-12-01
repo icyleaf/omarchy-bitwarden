@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -360,11 +361,26 @@ Item {
   // Set after a successful create/edit so the reloaded list can select the row.
   property string pendingSelectItemId: ""
   property bool showDeleteCipherModal: false
+  property bool showDeleteAttachmentModal: false
+  property bool showShareCipherModal: false
+  property bool showCollectionAssignModal: false
+  property bool showFolderManagerModal: false
+  property var vaultFolders: []
+  property var vaultOrganizations: []
+  property var vaultCollections: []
   property var deleteCipherItem: null
+  property var deleteAttachmentItem: null
+  property var deleteAttachmentTarget: null
+  property var uploadAttachmentTargetItem: null
+  property string attachmentMutatingItemId: ""
+  property string attachmentErrorMessage: ""
+  readonly property bool isAttachmentMutating: attachmentUploadProc.running || attachmentDeleteProc.running
+  property var shareCipherItem: null
+  property var collectionAssignItem: null
   // `hasActiveModal` is the overlay's single "a sub-interaction owns the
   // keyboard" gate. The Inspector Form is included so global search and list
   // shortcuts are suspended while a draft is being edited.
-  readonly property bool hasActiveModal: root.showActionPalette || root.showTypePicker || root.showSshKeyModal || root.showPasswordHistoryModal || root.showPasswordGeneratorModal || root.showCipherEditor || root.showDeleteCipherModal
+  readonly property bool hasActiveModal: root.showActionPalette || root.showTypePicker || root.showSshKeyModal || root.showPasswordHistoryModal || root.showPasswordGeneratorModal || root.showCipherEditor || root.showDeleteCipherModal || root.showDeleteAttachmentModal || root.showShareCipherModal || root.showCollectionAssignModal || root.showFolderManagerModal
   property var activeAttachmentPreview: null
   property string loadingAttachmentId: ""
 
@@ -475,10 +491,34 @@ Item {
     }
 
     root.showDeleteCipherModal = false
+    root.showDeleteAttachmentModal = false
+    root.showShareCipherModal = false
+    root.showCollectionAssignModal = false
+    root.showFolderManagerModal = false
+    root.vaultFolders = []
+    root.vaultOrganizations = []
+    root.vaultCollections = []
     root.deleteCipherItem = null
+    root.deleteAttachmentItem = null
+    root.deleteAttachmentTarget = null
+    root.uploadAttachmentTargetItem = null
+    root.attachmentMutatingItemId = ""
+    root.attachmentErrorMessage = ""
+    if (attachmentUploadProc.running) attachmentUploadProc.running = false
+    if (attachmentDeleteProc.running) attachmentDeleteProc.running = false
+    root.shareCipherItem = null
+    root.collectionAssignItem = null
+    if (cipherCollectionsProc.running) {
+      cipherCollectionsProc.running = false
+      root.isBusy = false
+    }
     if (cipherFavoriteProc.running) cipherFavoriteProc.running = false
     if (cipherDeleteProc.running) {
       cipherDeleteProc.running = false
+      root.isBusy = false
+    }
+    if (cipherShareProc.running) {
+      cipherShareProc.running = false
       root.isBusy = false
     }
 
@@ -568,7 +608,21 @@ Item {
       root.cipherEditorEditItem = null
       root.pendingSelectItemId = ""
       root.showDeleteCipherModal = false
+      root.showDeleteAttachmentModal = false
+      root.showShareCipherModal = false
+      root.showCollectionAssignModal = false
+      root.collectionAssignItem = null
+    root.showFolderManagerModal = false
+    root.vaultFolders = []
+    root.vaultOrganizations = []
+    root.vaultCollections = []
       root.deleteCipherItem = null
+      root.deleteAttachmentItem = null
+      root.deleteAttachmentTarget = null
+      root.uploadAttachmentTargetItem = null
+      root.attachmentMutatingItemId = ""
+      root.attachmentErrorMessage = ""
+      root.shareCipherItem = null
       root.showPasswordRevealed = false
       root.showPrivateKeyRevealed = false
       root.showCardNumberRevealed = false
@@ -646,7 +700,27 @@ Item {
     root.cipherEditorEditItem = null
     root.pendingSelectItemId = ""
     root.showDeleteCipherModal = false
+    root.showDeleteAttachmentModal = false
+    root.showShareCipherModal = false
+    root.showCollectionAssignModal = false
+    root.showFolderManagerModal = false
+    root.vaultFolders = []
+    root.vaultOrganizations = []
+    root.vaultCollections = []
     root.deleteCipherItem = null
+    root.deleteAttachmentItem = null
+    root.deleteAttachmentTarget = null
+    root.uploadAttachmentTargetItem = null
+    root.attachmentMutatingItemId = ""
+    root.attachmentErrorMessage = ""
+    if (attachmentUploadProc.running) attachmentUploadProc.running = false
+    if (attachmentDeleteProc.running) attachmentDeleteProc.running = false
+    root.shareCipherItem = null
+    root.collectionAssignItem = null
+    if (cipherCollectionsProc.running) {
+      cipherCollectionsProc.running = false
+      root.isBusy = false
+    }
     root.showPasswordRevealed = false
     root.showPrivateKeyRevealed = false
     root.showCardNumberRevealed = false
@@ -757,6 +831,7 @@ Item {
   }
 
   function refreshAuthStatus() {
+    if (!authLockProc.finalized) return
     if (authStatusProc.running) return
     authStatusProc.revision = root.vaultRevision
     authStatusProc.command = [
@@ -833,6 +908,76 @@ Item {
     root.isLoadingVault = true
     vaultListProc.command = [root.helperPath, "vault", "list"]
     vaultListProc.running = true
+    root.loadFolders()
+  }
+
+  function loadFolders() {
+    if (root.authState.status !== "unlocked" || !root.authState.has_session) return
+    if (folderListProc.running) folderListProc.running = false
+    folderListProc.revision = root.vaultRevision
+    folderListProc.errorReported = false
+    folderListProc.lastStderr = ""
+    folderListProc.command = [root.helperPath, "folder", "list", "--json"]
+    folderListProc.running = true
+    if (orgListProc.running) orgListProc.running = false
+    orgListProc.revision = root.vaultRevision
+    orgListProc.errorReported = false
+    orgListProc.lastStderr = ""
+    orgListProc.command = [root.helperPath, "org", "list", "--json"]
+    orgListProc.running = true
+  }
+
+  function openFolderManagerModal() {
+    if (!root.authState || root.authState.status !== "unlocked") return
+    root.loadFolders()
+    root.showFolderManagerModal = true
+  }
+
+  function submitFolderCreate(name) {
+    var trimmed = String(name || "").trim()
+    if (!trimmed || folderMutateProc.running) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (folderManagerModalComponent) {
+      folderManagerModalComponent.isBusy = true
+      folderManagerModalComponent.errorMessage = ""
+    }
+    folderMutateProc.operation = "create"
+    folderMutateProc.targetFolderId = ""
+    folderMutateProc.errorReported = false
+    folderMutateProc.lastStderr = ""
+    folderMutateProc.command = [root.helperPath, "folder", "create", trimmed, "--json"]
+    folderMutateProc.running = true
+  }
+
+  function submitFolderRename(folderId, newName) {
+    var trimmed = String(newName || "").trim()
+    if (!folderId || !trimmed || folderMutateProc.running) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (folderManagerModalComponent) {
+      folderManagerModalComponent.isBusy = true
+      folderManagerModalComponent.errorMessage = ""
+    }
+    folderMutateProc.operation = "rename"
+    folderMutateProc.targetFolderId = folderId
+    folderMutateProc.errorReported = false
+    folderMutateProc.lastStderr = ""
+    folderMutateProc.command = [root.helperPath, "folder", "edit", folderId, "--name", trimmed, "--json"]
+    folderMutateProc.running = true
+  }
+
+  function submitFolderDelete(folderId) {
+    if (!folderId || folderMutateProc.running) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (folderManagerModalComponent) {
+      folderManagerModalComponent.isBusy = true
+      folderManagerModalComponent.errorMessage = ""
+    }
+    folderMutateProc.operation = "delete"
+    folderMutateProc.targetFolderId = folderId
+    folderMutateProc.errorReported = false
+    folderMutateProc.lastStderr = ""
+    folderMutateProc.command = [root.helperPath, "folder", "delete", folderId, "--yes", "--json"]
+    folderMutateProc.running = true
   }
 
   function isAttachmentPreviewable(filename) {
@@ -1113,6 +1258,12 @@ Item {
     var items = root.rawVaultItems || []
     var noFolderCount = 0
     var folderMap = {}
+    var knownFolders = root.vaultFolders || []
+    for (var k = 0; k < knownFolders.length; k++) {
+      var kf = knownFolders[k]
+      if (!kf || !kf.id) continue
+      folderMap[kf.id] = { id: kf.id, name: kf.name || "Folder", icon: "\uf07b", count: 0 }
+    }
     for (var i = 0; i < items.length; i++) {
       var it = items[i]
       if (!it.folder_id && !it.folder_name) {
@@ -1165,6 +1316,7 @@ Item {
     root.showCustomHiddenRevealed = false
     root.activeAttachmentPreview = null
     root.loadingAttachmentId = ""
+    root.attachmentErrorMessage = ""
     root.updateTotpForSelected()
     root.updateAvailableActions()
   }
@@ -1229,6 +1381,26 @@ Item {
       root.restoreSearchFocus()
     }
   }
+  onShowDeleteAttachmentModalChanged: {
+    if (!root.showDeleteAttachmentModal && !root.hasActiveModal) {
+      root.restoreSearchFocus()
+    }
+  }
+  onShowShareCipherModalChanged: {
+    if (!root.showShareCipherModal && !root.hasActiveModal) {
+      root.restoreSearchFocus()
+    }
+  }
+  onShowCollectionAssignModalChanged: {
+    if (!root.showCollectionAssignModal && !root.hasActiveModal) {
+      root.restoreSearchFocus()
+    }
+  }
+  onShowFolderManagerModalChanged: {
+    if (!root.showFolderManagerModal && !root.hasActiveModal) {
+      root.restoreSearchFocus()
+    }
+  }
 
   function openPasswordGeneratorModal(mode) {
     root.passwordGeneratorModalMode = mode || "password"
@@ -1261,7 +1433,12 @@ Item {
 
   function openCipherCreateModal(cipherType) {
     if (!root.authState || root.authState.status !== "unlocked") return
-    root.cipherEditorType = cipherType === "note" ? "note" : "login"
+    if (cipherType === "ssh_key") {
+      root.showTypePicker = false
+      root.openSshKeyModal("create", null)
+      return
+    }
+    root.cipherEditorType = (cipherType === "note" || cipherType === "card" || cipherType === "identity") ? cipherType : "login"
     var scope = root.activeFolderScope || "all"
     root.cipherEditorDefaultFolderId = (scope !== "all" && scope !== "none") ? scope : ""
     root.cipherEditorEditItem = null
@@ -1276,15 +1453,16 @@ Item {
   function openCipherEditModal(item) {
     if (!root.authState || root.authState.status !== "unlocked") return
     if (!item) return
-    var typeName = item.type_name || ""
-    if (typeName !== "login" && typeName !== "note") return
-    if (item.organization_id) {
-      root.errorMessage = "Organization ciphers are read-only."
+    if (!CipherMutation.isEditableType(item)) return
+    var editGuard = CipherMutation.editGuardError(item)
+    if (editGuard) {
+      root.errorMessage = editGuard
       return
     }
+    if (!CipherMutation.canEdit(item)) return
     // Edit drafts render in place inside the Inspector (#387). The original
     // item is installed before `showCipherEditor` so the form prefills from it.
-    root.cipherEditorType = typeName === "note" ? "note" : "login"
+    root.cipherEditorType = item.type_name || "login"
     root.cipherEditorDefaultFolderId = ""
     root.cipherEditorEditItem = item
     root.showActionPalette = false
@@ -1294,30 +1472,65 @@ Item {
     root.showCipherEditor = true
   }
 
-  // Returns the read-only error for ciphers the Overlay must not mutate, or an
-  // empty string when the cipher can be favorited/deleted.
-  function cipherMutationGuard(item) {
-    if (!CipherMutation.isMutableType(item)) return ""
-    if (CipherMutation.isOrganizationOwned(item)) return "Organization ciphers are read-only."
-    return ""
-  }
-
   function openDeleteCipherModal(item) {
     if (!root.authState || root.authState.status !== "unlocked") return
     if (!item) return
-    var guard = root.cipherMutationGuard(item)
+    var guard = CipherMutation.deleteGuardError(item)
     if (guard) {
       root.errorMessage = guard
       return
     }
-    if (!CipherMutation.canMutate(item)) return
+    if (!CipherMutation.canDelete(item)) return
     root.deleteCipherItem = item
     root.showActionPalette = false
     root.showSshKeyModal = false
     root.showPasswordGeneratorModal = false
     root.showCipherEditor = false
     root.cipherEditorEditItem = null
+    root.showShareCipherModal = false
+    root.shareCipherItem = null
     root.showDeleteCipherModal = true
+  }
+
+  function openShareCipherModal(item) {
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!item) return
+    if (!CipherMutation.canShare(item)) return
+    root.shareCipherItem = item
+    root.showActionPalette = false
+    root.showTypePicker = false
+    root.showSshKeyModal = false
+    root.showPasswordGeneratorModal = false
+    root.showCipherEditor = false
+    root.cipherEditorEditItem = null
+    root.showDeleteCipherModal = false
+    root.deleteCipherItem = null
+    root.showCollectionAssignModal = false
+    root.collectionAssignItem = null
+    root.showShareCipherModal = true
+  }
+
+  function openCollectionAssignModal(item) {
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!item || !CipherMutation.isOrganizationOwned(item)) return
+    var guard = CipherMutation.assignCollectionsGuardError(item)
+    if (guard) {
+      root.errorMessage = guard
+      return
+    }
+    if (!CipherMutation.canAssignCollections(item)) return
+    root.collectionAssignItem = item
+    root.showActionPalette = false
+    root.showTypePicker = false
+    root.showSshKeyModal = false
+    root.showPasswordGeneratorModal = false
+    root.showCipherEditor = false
+    root.cipherEditorEditItem = null
+    root.showDeleteCipherModal = false
+    root.deleteCipherItem = null
+    root.showShareCipherModal = false
+    root.shareCipherItem = null
+    root.showCollectionAssignModal = true
   }
 
   // Applies the optimistic favorite flag to both the raw list and the visible
@@ -1333,12 +1546,7 @@ Item {
   function toggleCipherFavorite(item) {
     if (!root.authState || root.authState.status !== "unlocked") return
     if (!item || !item.id) return
-    var guard = root.cipherMutationGuard(item)
-    if (guard) {
-      root.errorMessage = guard
-      return
-    }
-    if (!CipherMutation.canMutate(item)) return
+    if (!CipherMutation.canFavorite(item)) return
     if (cipherFavoriteProc.running) {
       root.statusMessage = "Favorite update in progress..."
       return
@@ -1361,6 +1569,69 @@ Item {
     // The update travels over stdin so no secret ever reaches argv.
     cipherFavoriteProc.command = [root.helperPath, "vault", "edit", itemId, "--stdin", "--json"]
     cipherFavoriteProc.running = true
+  }
+
+  function applyCipherFolder(itemId, folderId, folderName) {
+    root.updatingResults = true
+    root.rawVaultItems = CipherMutation.withFolder(root.rawVaultItems, itemId, folderId, folderName)
+    root.filteredItems = CipherMutation.withFolder(root.filteredItems, itemId, folderId, folderName)
+    root.updatingResults = false
+    root.updateAvailableActions()
+  }
+
+  function assignCipherFolder(item, folderId, folderName) {
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!item || !item.id) return
+    if (!CipherMutation.canAssignFolder(item)) return
+    if (cipherFolderAssignProc.running) {
+      root.statusMessage = "Folder update in progress..."
+      return
+    }
+
+    var itemId = item.id
+    var itemName = item.name || ""
+    var prevFolderId = item.folder_id || ""
+    var prevFolderName = item.folder_name || ""
+    var nextFolderId = folderId || ""
+    var nextFolderName = nextFolderId ? (folderName || "") : ""
+
+    root.applyCipherFolder(itemId, nextFolderId, nextFolderName)
+    cipherFolderAssignProc.revision = root.vaultRevision
+    cipherFolderAssignProc.errorReported = false
+    cipherFolderAssignProc.lastStderr = ""
+    cipherFolderAssignProc.itemId = itemId
+    cipherFolderAssignProc.itemName = itemName
+    cipherFolderAssignProc.previousFolderId = prevFolderId
+    cipherFolderAssignProc.previousFolderName = prevFolderName
+    cipherFolderAssignProc.nextFolderId = nextFolderId
+    cipherFolderAssignProc.nextFolderName = nextFolderName
+    cipherFolderAssignProc.payload = JSON.stringify({ folder_id: nextFolderId })
+    cipherFolderAssignProc.command = [root.helperPath, "vault", "edit", itemId, "--stdin", "--json"]
+    cipherFolderAssignProc.running = true
+  }
+
+  function handleCipherFolderAssignSuccess(data) {
+    root.errorMessage = ""
+    var name = cipherFolderAssignProc.itemName
+    var folderName = cipherFolderAssignProc.nextFolderName
+    if (data && data.outcome === "saved_needs_sync") {
+      root.statusMessage = "Folder change for '" + name + "' saved on the server. Sync the vault to refresh the local copy."
+      root.syncVault(true, true)
+      return
+    }
+    root.statusMessage = folderName
+      ? ("Moved '" + name + "' to folder '" + folderName + "'.")
+      : ("Removed '" + name + "' from folder.")
+  }
+
+  function handleCipherFolderAssignFailure(message) {
+    root.applyCipherFolder(
+      cipherFolderAssignProc.itemId,
+      cipherFolderAssignProc.previousFolderId,
+      cipherFolderAssignProc.previousFolderName
+    )
+    root.statusMessage = ""
+    root.errorMessage = message
   }
 
   function handleCipherFavoriteSuccess(data) {
@@ -1430,10 +1701,279 @@ Item {
     }
   }
 
+  function openUploadAttachmentDialog(item) {
+    if (!item || !item.id) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (root.isAttachmentMutating) {
+      root.statusMessage = "Attachment operation in progress..."
+      return
+    }
+    if (!CipherMutation.canMutateAttachments(item)) {
+      root.attachmentErrorMessage = CipherMutation.attachmentMutationGuardError(item) || "Cannot upload attachments to this cipher."
+      return
+    }
+    root.attachmentErrorMessage = ""
+    root.uploadAttachmentTargetItem = item
+    attachmentFileDialog.open()
+  }
+
+  function submitAttachmentUpload(item, filePath) {
+    if (!item || !item.id || !filePath || root.isAttachmentMutating) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!CipherMutation.canMutateAttachments(item)) {
+      root.attachmentErrorMessage = CipherMutation.attachmentMutationGuardError(item) || "Cannot upload attachments to this cipher."
+      return
+    }
+    root.attachmentErrorMessage = ""
+    root.attachmentMutatingItemId = item.id
+    attachmentUploadProc.revision = root.vaultRevision
+    attachmentUploadProc.errorReported = false
+    attachmentUploadProc.lastStderr = ""
+    attachmentUploadProc.itemId = item.id
+    attachmentUploadProc.command = [
+      root.helperPath,
+      "attachment",
+      "upload",
+      "--item-id",
+      item.id,
+      "--file",
+      filePath,
+      "--json"
+    ]
+    attachmentUploadProc.running = true
+  }
+
+  function openDeleteAttachmentModal(item, att) {
+    if (!item || !item.id || !att || !att.id) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (root.isAttachmentMutating) {
+      root.statusMessage = "Attachment operation in progress..."
+      return
+    }
+    if (!CipherMutation.canMutateAttachments(item)) {
+      root.attachmentErrorMessage = CipherMutation.attachmentMutationGuardError(item) || "Cannot delete attachments from this cipher."
+      return
+    }
+    root.attachmentErrorMessage = ""
+    root.deleteAttachmentItem = item
+    root.deleteAttachmentTarget = att
+    root.showDeleteAttachmentModal = true
+  }
+
+  function submitAttachmentDelete() {
+    var item = root.deleteAttachmentItem
+    var att = root.deleteAttachmentTarget
+    if (!item || !item.id || !att || !att.id || root.isAttachmentMutating) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    root.attachmentErrorMessage = ""
+    root.attachmentMutatingItemId = item.id
+    if (deleteAttachmentModalComponent) {
+      deleteAttachmentModalComponent.isBusy = true
+      deleteAttachmentModalComponent.errorMessage = ""
+    }
+    attachmentDeleteProc.revision = root.vaultRevision
+    attachmentDeleteProc.errorReported = false
+    attachmentDeleteProc.lastStderr = ""
+    attachmentDeleteProc.itemId = item.id
+    attachmentDeleteProc.attachmentId = att.id
+    attachmentDeleteProc.attachmentName = att.fileName || att.id
+    attachmentDeleteProc.command = [
+      root.helperPath,
+      "attachment",
+      "delete",
+      "--item-id",
+      item.id,
+      "--attachment-id",
+      att.id,
+      "--yes",
+      "--json"
+    ]
+    attachmentDeleteProc.running = true
+  }
+
+  function applyAttachmentMutationSuccess(updatedItem, statusText, deletedItemId, deletedAttachmentId) {
+    root.attachmentMutatingItemId = ""
+    root.attachmentErrorMessage = ""
+    if (CipherMutation.shouldCloseAttachmentPreview(root.activeAttachmentPreview, deletedItemId, deletedAttachmentId)) {
+      root.activeAttachmentPreview = null
+    }
+    if (updatedItem && updatedItem.id) {
+      root.updatingResults = true
+      root.rawVaultItems = CipherMutation.replaceItem(root.rawVaultItems, updatedItem)
+      root.filteredItems = CipherMutation.replaceItem(root.filteredItems, updatedItem)
+      root.updatingResults = false
+      root.updateAvailableActions()
+    }
+    root.statusMessage = statusText
+  }
+
+  function handleAttachmentUploadFailure(message) {
+    root.attachmentMutatingItemId = ""
+    root.attachmentErrorMessage = message
+    root.logError("omarchy:attachment", message)
+  }
+
+  function handleAttachmentDeleteFailure(message) {
+    root.attachmentMutatingItemId = ""
+    if (deleteAttachmentModalComponent && root.showDeleteAttachmentModal) {
+      deleteAttachmentModalComponent.isBusy = false
+      deleteAttachmentModalComponent.errorMessage = message
+    } else {
+      root.attachmentErrorMessage = message
+    }
+    root.logError("omarchy:attachment", message)
+  }
+
+  function submitCipherShare(organizationId, collectionIds) {
+    var item = root.shareCipherItem
+    if (!item || !item.id || cipherShareProc.running) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!organizationId || !collectionIds || collectionIds.length === 0) return
+    root.isBusy = true
+    if (shareCipherModalComponent) {
+      shareCipherModalComponent.isBusy = true
+      shareCipherModalComponent.errorMessage = ""
+    }
+    cipherShareProc.revision = root.vaultRevision
+    cipherShareProc.errorReported = false
+    cipherShareProc.lastStderr = ""
+    cipherShareProc.itemId = item.id
+    cipherShareProc.itemName = item.name || ""
+    cipherShareProc.organizationId = organizationId
+    var cmd = [root.helperPath, "vault", "share", item.id, "--organization-id", organizationId]
+    for (var i = 0; i < collectionIds.length; i++) {
+      cmd.push("--collection-id")
+      cmd.push(String(collectionIds[i]))
+    }
+    cmd.push("--yes")
+    cmd.push("--json")
+    cipherShareProc.command = cmd
+    cipherShareProc.running = true
+  }
+
+  function handleCipherShareSuccess(data) {
+    root.isBusy = false
+    if (shareCipherModalComponent) shareCipherModalComponent.isBusy = false
+    root.showShareCipherModal = false
+    root.shareCipherItem = null
+
+    var name = cipherShareProc.itemName
+    var sharedId = (data && data.item && data.item.id) ? data.item.id : cipherShareProc.itemId
+    root.pendingSelectItemId = sharedId || ""
+    if (data && data.outcome === "shared_needs_sync") {
+      root.statusMessage = "Cipher '" + name + "' shared to Organization. Sync the vault to refresh the local copy."
+      root.syncVault(true, true)
+      return
+    }
+    root.statusMessage = "Cipher '" + name + "' shared to Organization."
+    if (root.activeVaultScope === "personal") {
+      root.activeVaultScope = "all"
+    }
+    root.invalidateVaultList()
+    if (vaultListProc.running) vaultListProc.running = false
+    root.loadVaultItems()
+  }
+
+  function handleCipherShareFailure(message) {
+    root.isBusy = false
+    if (shareCipherModalComponent) {
+      shareCipherModalComponent.isBusy = false
+      shareCipherModalComponent.errorMessage = message
+    } else {
+      root.errorMessage = message
+    }
+  }
+
+  function submitCipherCollections(collectionIds) {
+    var item = root.collectionAssignItem
+    if (!item || !item.id || cipherCollectionsProc.running) return
+    if (!root.authState || root.authState.status !== "unlocked") return
+    if (!collectionIds || collectionIds.length === 0) return
+    root.isBusy = true
+    if (collectionAssignModalComponent) {
+      collectionAssignModalComponent.isBusy = true
+      collectionAssignModalComponent.errorMessage = ""
+    }
+    cipherCollectionsProc.revision = root.vaultRevision
+    cipherCollectionsProc.errorReported = false
+    cipherCollectionsProc.lastStderr = ""
+    cipherCollectionsProc.itemId = item.id
+    cipherCollectionsProc.itemName = item.name || ""
+    var cmd = [root.helperPath, "vault", "collections", item.id]
+    for (var i = 0; i < collectionIds.length; i++) {
+      cmd.push("--collection-id")
+      cmd.push(String(collectionIds[i]))
+    }
+    cmd.push("--json")
+    cipherCollectionsProc.command = cmd
+    cipherCollectionsProc.running = true
+  }
+
+  function handleCipherCollectionsSuccess(data) {
+    root.isBusy = false
+    if (collectionAssignModalComponent) collectionAssignModalComponent.isBusy = false
+    root.showCollectionAssignModal = false
+    root.collectionAssignItem = null
+
+    var name = cipherCollectionsProc.itemName
+    var itemId = (data && data.id) ? data.id : cipherCollectionsProc.itemId
+
+    if (data && data.unavailable === true) {
+      // Server revoked caller access after collection removal: evict from Overlay list,
+      // clear Inspector selection, and surface a neutral toast.
+      root.updatingResults = true
+      root.rawVaultItems = CipherMutation.withoutItem(root.rawVaultItems, itemId)
+      root.filteredItems = CipherMutation.withoutItem(root.filteredItems, itemId)
+      root.selectedItem = null
+      root.selectedIndex = -1
+      root.pendingSelectItemId = ""
+      root.currentTotp = ({ code: "", ttl: 30, period: 30 })
+      root.showPasswordRevealed = false
+      root.showPrivateKeyRevealed = false
+      root.showCardNumberRevealed = false
+      root.showCardCodeRevealed = false
+      root.showCustomHiddenRevealed = false
+      root.updatingResults = false
+      root.updateAvailableActions()
+      root.invalidateVaultList()
+      root.statusMessage = "Updated collections for '" + name + "'. You no longer have access to this item, so it was removed from your vault."
+      return
+    }
+
+    var updatedId = (data && data.item && data.item.id) ? data.item.id : itemId
+    root.pendingSelectItemId = updatedId || ""
+    if (data && data.outcome === "updated_needs_sync") {
+      root.statusMessage = "Updated collections for '" + name + "'. Sync the vault to refresh the local copy."
+      root.syncVault(true, true)
+      return
+    }
+    root.statusMessage = "Updated collections for '" + name + "'."
+    root.invalidateVaultList()
+    if (vaultListProc.running) vaultListProc.running = false
+    root.loadVaultItems()
+  }
+
+  function handleCipherCollectionsFailure(message) {
+    root.isBusy = false
+    if (collectionAssignModalComponent) {
+      collectionAssignModalComponent.isBusy = false
+      collectionAssignModalComponent.errorMessage = message
+    } else {
+      root.errorMessage = message
+    }
+  }
+
   function getAvailableFolders() {
     var items = root.rawVaultItems || []
+    var known = root.vaultFolders || []
     var seen = {}
     var list = []
+    for (var k = 0; k < known.length; k++) {
+      var kf = known[k]
+      if (!kf || !kf.id || seen[kf.id]) continue
+      seen[kf.id] = true
+      list.push({ id: kf.id, name: kf.name || "Folder" })
+    }
     for (var i = 0; i < items.length; i++) {
       var id = items[i].folder_id
       if (!id || seen[id]) continue
@@ -1458,8 +1998,9 @@ Item {
     cipherCreateProc.revision = root.vaultRevision
     cipherCreateProc.errorReported = false
     cipherCreateProc.lastStderr = ""
-    cipherCreateProc.createdType = payload.cipher_type === "note" ? "note" : "login"
+    cipherCreateProc.createdType = payload.cipher_type || "login"
     cipherCreateProc.createdFolderId = payload.folder_id || ""
+    cipherCreateProc.createdOrganizationId = payload.organization_id || ""
     cipherCreateProc.createdName = payload.name || ""
     cipherCreateProc.payload = JSON.stringify(payload)
     // Secrets travel over stdin only: argv stays free of plaintext.
@@ -1467,13 +2008,14 @@ Item {
     cipherCreateProc.running = true
   }
 
-  function revealCreatedCipher(cipherType, folderId) {
-    // Drop only the filters that would hide the new personal cipher.
+  function revealCreatedCipher(cipherType, folderId, organizationId) {
+    // Drop only the filters that would hide the created or edited cipher.
     if (root.searchQuery) root.searchQuery = ""
-    if (root.activeVaultScope !== "all" && root.activeVaultScope !== "personal") {
+    var expectedScope = organizationId ? organizationId : "personal"
+    if (root.activeVaultScope !== "all" && root.activeVaultScope !== expectedScope) {
       root.activeVaultScope = "all"
     }
-    var category = cipherType === "note" ? "note" : "login"
+    var category = cipherType || "login"
     if (root.activeCategory !== "all" && root.activeCategory !== category) {
       root.activeCategory = "all"
     }
@@ -1509,7 +2051,7 @@ Item {
     var newId = receipt.id || ""
     var createdName = cipherCreateProc.createdName
     root.pendingSelectItemId = newId
-    root.revealCreatedCipher(cipherCreateProc.createdType, cipherCreateProc.createdFolderId)
+    root.revealCreatedCipher(cipherCreateProc.createdType, cipherCreateProc.createdFolderId, cipherCreateProc.createdOrganizationId)
 
     if (data && data.outcome === "saved_needs_sync") {
       root.statusMessage = "Cipher '" + createdName + "' saved on the server. Sync the vault to refresh the local copy."
@@ -1539,7 +2081,7 @@ Item {
     cipherEditProc.lastStderr = ""
     cipherEditProc.itemId = item.id
     cipherEditProc.editedName = payload.name || item.name || ""
-    cipherEditProc.editedType = item.type_name === "note" ? "note" : "login"
+    cipherEditProc.editedType = item.type_name || "login"
     cipherEditProc.editedFolderId = (payload.folder_id !== undefined) ? String(payload.folder_id || "") : String(item.folder_id || "")
     cipherEditProc.payload = JSON.stringify(payload)
     // Secrets travel over stdin only: argv carries just the resolved item id.
@@ -1555,9 +2097,10 @@ Item {
     var receipt = (data && data.item) ? data.item : {}
     var editedId = receipt.id || cipherEditProc.itemId
     var editedName = receipt.name || cipherEditProc.editedName
+    var editedOrgId = (root.cipherEditorEditItem && root.cipherEditorEditItem.organization_id) ? root.cipherEditorEditItem.organization_id : ""
     root.cipherEditorEditItem = null
     root.pendingSelectItemId = editedId
-    root.revealCreatedCipher(cipherEditProc.editedType, cipherEditProc.editedFolderId)
+    root.revealCreatedCipher(cipherEditProc.editedType, cipherEditProc.editedFolderId, editedOrgId)
 
     if (data && data.outcome === "saved_needs_sync") {
       root.statusMessage = "Cipher '" + editedName + "' saved on the server. Sync the vault to refresh the local copy."
@@ -1971,7 +2514,7 @@ Item {
       actions.push({
         label: "Export to ~/.ssh",
         icon: "\uf093",
-        shortcut: "Ctrl+E",
+        shortcut: "",
         action: function() {
           root.openSshKeyModal("export", item)
         }
@@ -1983,20 +2526,23 @@ Item {
       if (item.identity.email) actions.push({ label: "Copy Email (" + item.identity.email + ")", icon: "\uf0e0", shortcut: "↵", action: function() { root.copyToClipboard(item.identity.email, false, "email") } })
       if (item.identity.phone) actions.push({ label: "Copy Phone (" + item.identity.phone + ")", icon: "\uf095", shortcut: "", action: function() { root.copyToClipboard(item.identity.phone, false, "phone") } })
       if (item.identity.company) actions.push({ label: "Copy Company (" + item.identity.company + ")", icon: "\uf1ad", shortcut: "", action: function() { root.copyToClipboard(item.identity.company, false, "company") } })
-      var addrStr = [item.identity.address1, item.identity.city, item.identity.state, item.identity.postalCode, item.identity.country].filter(Boolean).join(", ")
+      var addrStr = [item.identity.address1, item.identity.address2, item.identity.address3, item.identity.city, item.identity.state, item.identity.postalCode, item.identity.country].filter(Boolean).join(", ")
       if (addrStr) actions.push({ label: "Copy Address (" + addrStr + ")", icon: "\uf041", shortcut: "", action: function() { root.copyToClipboard(addrStr, false, "address") } })
       if (item.identity.ssn) actions.push({ label: "Copy SSN", icon: "\uf292", shortcut: "", action: function() { root.copyToClipboard(item.identity.ssn, true, "SSN") } })
       if (item.identity.passportNumber) actions.push({ label: "Copy Passport Number", icon: "\uf2c2", shortcut: "", action: function() { root.copyToClipboard(item.identity.passportNumber, true, "passport") } })
       if (item.identity.licenseNumber) actions.push({ label: "Copy Driver License", icon: "\uf2c2", shortcut: "", action: function() { root.copyToClipboard(item.identity.licenseNumber, true, "driver license") } })
     }
 
-    if (item.type_name === "login" || item.type_name === "note") {
+    if (CipherMutation.isEditableType(item)) {
       actions.push({
         label: "Edit Item",
         icon: "\uf044",
         shortcut: "Ctrl+E",
         action: function() { root.openCipherEditModal(item) }
       })
+    }
+
+    if (CipherMutation.isMutableType(item)) {
       actions.push({
         label: item.favorite ? "Unfavorite Item" : "Favorite Item",
         icon: item.favorite ? "\uf005" : "\uf006",
@@ -2009,6 +2555,48 @@ Item {
         shortcut: "Ctrl+D",
         action: function() { root.openDeleteCipherModal(item) }
       })
+    }
+
+    if (CipherMutation.canShare(item)) {
+      actions.push({
+        label: "Share to Organization",
+        icon: "\uf1e0",
+        shortcut: "",
+        action: function() { root.openShareCipherModal(item) }
+      })
+    }
+
+    if (CipherMutation.isOrganizationOwned(item) && !item.deleted_at) {
+      actions.push({
+        label: "Manage Collections",
+        icon: "\uf02c",
+        shortcut: "",
+        action: function() { root.openCollectionAssignModal(item) }
+      })
+    }
+
+    if (CipherMutation.canAssignFolder(item)) {
+      var assignFolders = root.getAvailableFolders()
+      for (var af = 0; af < assignFolders.length; af++) {
+        var afObj = assignFolders[af]
+        if (!afObj || !afObj.id || afObj.id === item.folder_id) continue
+        (function(fId, fName) {
+          actions.push({
+            label: "Move to Folder: " + fName,
+            icon: "\uf07b",
+            shortcut: "",
+            action: function() { root.assignCipherFolder(item, fId, fName) }
+          })
+        })(afObj.id, afObj.name)
+      }
+      if (item.folder_id) {
+        actions.push({
+          label: "Remove from Folder",
+          icon: "\uf07b",
+          shortcut: "",
+          action: function() { root.assignCipherFolder(item, "", "") }
+        })
+      }
     }
 
     if (item.notes) {
@@ -2043,6 +2631,15 @@ Item {
       }
     }
 
+    if (CipherMutation.canShowAttachmentMutationControls(item)) {
+      actions.push({
+        label: "Upload Attachment\u2026",
+        icon: "\uf093",
+        shortcut: "",
+        action: function() { root.openUploadAttachmentDialog(item) }
+      })
+    }
+
     if (item.attachments && item.attachments.length > 0) {
       for (var a = 0; a < item.attachments.length; a++) {
         var att = item.attachments[a]
@@ -2062,6 +2659,14 @@ Item {
               shortcut: "",
               action: function() { root.downloadAttachment(item, currAtt) }
             })
+            if (CipherMutation.canShowAttachmentMutationControls(item)) {
+              actions.push({
+                label: "Delete Attachment: " + currAtt.fileName,
+                icon: "\uf1f8",
+                shortcut: "",
+                action: function() { root.openDeleteAttachmentModal(item, currAtt) }
+              })
+            }
           })(att)
         }
       }
@@ -2150,6 +2755,7 @@ Item {
 
     actions.push({ label: "Create Login", icon: "\uf067", shortcut: "Ctrl+N", action: function() { root.openCipherCreateModal("login") } })
     actions.push({ label: "Create Secure Note", icon: "\uf0f6", shortcut: "", action: function() { root.openCipherCreateModal("note") } })
+    actions.push({ label: "Manage Folders", icon: "\uf07b", shortcut: "", action: function() { root.openFolderManagerModal() } })
     actions.push({ label: "Generate Password", icon: "\uf084", shortcut: "Ctrl+G", action: function() { root.openPasswordGeneratorModal("password") } })
     actions.push({ label: "Generate Passphrase", icon: "\uf02d", shortcut: "", action: function() { root.openPasswordGeneratorModal("passphrase") } })
     actions.push({ label: "Generate SSH Key", icon: "\uf067", shortcut: "", action: function() { root.openSshKeyModal("create", null) } })
@@ -2361,16 +2967,16 @@ Item {
   }
 
   function doLock() {
+    if (authLockProc.running || !authLockProc.finalized) return
     root.logInfo("omarchy:auth", "Locking vault...")
     root.clearSensitiveState()
-    root.authState = ({
-      status: "locked",
-      server_url: (root.authState && root.authState.server_url) || "",
-      user_email: (root.authState && root.authState.user_email) || "",
-      has_session: Boolean(root.authState && root.authState.has_session)
-    })
     root.isBusy = true
+    root.errorMessage = ""
     root.statusMessage = "Locking vault..."
+    authLockProc.revision = root.vaultRevision
+    authLockProc.lockReply = undefined
+    authLockProc.exitResult = null
+    authLockProc.finalized = false
     authLockProc.command = [root.helperPath, "auth", "lock"]
     authLockProc.running = true
   }
@@ -2628,18 +3234,15 @@ Item {
 
       Shortcut {
         sequence: "Ctrl+E"
-        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "ssh_key" || root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")
+        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isEditableType(root.selectedItem)
         onActivated: {
-          var item = root.selectedItem
-          if (!item) return
-          if (item.type_name === "ssh_key") root.openSshKeyModal("export", item)
-          else root.openCipherEditModal(item)
+          if (root.selectedItem) root.openCipherEditModal(root.selectedItem)
         }
       }
 
       Shortcut {
         sequence: "Ctrl+B"
-        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")
+        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isMutableType(root.selectedItem)
         onActivated: {
           if (root.selectedItem) root.toggleCipherFavorite(root.selectedItem)
         }
@@ -2647,7 +3250,7 @@ Item {
 
       Shortcut {
         sequence: "Ctrl+D"
-        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")
+        enabled: root.opened && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isMutableType(root.selectedItem)
         onActivated: {
           if (root.selectedItem) root.openDeleteCipherModal(root.selectedItem)
         }
@@ -2698,6 +3301,25 @@ Item {
         onActivated: {
           if (root.showTypePicker) {
             typePickerModalComponent.dismiss()
+          } else if (root.showFolderManagerModal) {
+            if (folderManagerModalComponent) folderManagerModalComponent.requestClose()
+            else root.showFolderManagerModal = false
+          } else if (root.showShareCipherModal) {
+            if (!shareCipherModalComponent || !shareCipherModalComponent.isBusy) {
+              root.showShareCipherModal = false
+              root.shareCipherItem = null
+            }
+          } else if (root.showCollectionAssignModal) {
+            if (!collectionAssignModalComponent || !collectionAssignModalComponent.isBusy) {
+              root.showCollectionAssignModal = false
+              root.collectionAssignItem = null
+            }
+          } else if (root.showDeleteAttachmentModal) {
+            if (!deleteAttachmentModalComponent || !deleteAttachmentModalComponent.isBusy) {
+              root.showDeleteAttachmentModal = false
+              root.deleteAttachmentItem = null
+              root.deleteAttachmentTarget = null
+            }
           } else if (root.showDeleteCipherModal) {
             if (!deleteCipherModalComponent || !deleteCipherModalComponent.isBusy) {
               root.showDeleteCipherModal = false
@@ -2763,6 +3385,43 @@ Item {
           return
         }
 
+        if (root.showFolderManagerModal) {
+          if (event.key === Qt.Key_Escape) {
+            if (folderManagerModalComponent) folderManagerModalComponent.requestClose()
+            else root.showFolderManagerModal = false
+            event.accepted = true
+          }
+          return
+        }
+        if (root.showShareCipherModal) {
+          if (event.key === Qt.Key_Escape) {
+            if (!shareCipherModalComponent || !shareCipherModalComponent.isBusy) {
+              root.showShareCipherModal = false
+              root.shareCipherItem = null
+            }
+            event.accepted = true
+          }
+          return
+        }
+        if (root.showCollectionAssignModal) {
+          if (event.key === Qt.Key_Escape) {
+            if (!collectionAssignModalComponent || !collectionAssignModalComponent.isBusy) {
+              root.showCollectionAssignModal = false
+              root.collectionAssignItem = null
+            }
+            event.accepted = true
+          }
+          return
+        }
+        if (root.showDeleteAttachmentModal) {
+          if (event.key === Qt.Key_Escape && (!deleteAttachmentModalComponent || !deleteAttachmentModalComponent.isBusy)) {
+            root.showDeleteAttachmentModal = false
+            root.deleteAttachmentItem = null
+            root.deleteAttachmentTarget = null
+            event.accepted = true
+          }
+          return
+        }
         if (root.showDeleteCipherModal) {
           if (event.key === Qt.Key_Escape && (!deleteCipherModalComponent || !deleteCipherModalComponent.isBusy)) {
             root.showDeleteCipherModal = false
@@ -2872,14 +3531,13 @@ Item {
           } else if (event.key === Qt.Key_O && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal) {
             root.openFirstWebsite(root.selectedItem)
             event.accepted = true
-          } else if (event.key === Qt.Key_E && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "ssh_key" || root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")) {
-            if (root.selectedItem.type_name === "ssh_key") root.openSshKeyModal("export", root.selectedItem)
-            else root.openCipherEditModal(root.selectedItem)
+          } else if (event.key === Qt.Key_E && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isEditableType(root.selectedItem)) {
+            root.openCipherEditModal(root.selectedItem)
             event.accepted = true
-          } else if (event.key === Qt.Key_B && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")) {
+          } else if (event.key === Qt.Key_B && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isMutableType(root.selectedItem)) {
             root.toggleCipherFavorite(root.selectedItem)
             event.accepted = true
-          } else if (event.key === Qt.Key_D && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && (root.selectedItem.type_name === "login" || root.selectedItem.type_name === "note")) {
+          } else if (event.key === Qt.Key_D && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal && CipherMutation.isMutableType(root.selectedItem)) {
             root.openDeleteCipherModal(root.selectedItem)
             event.accepted = true
           } else if (event.key === Qt.Key_H && root.effectiveView === "search" && root.selectedItem !== null && !root.hasActiveModal) {
@@ -2923,6 +3581,7 @@ Item {
           activeVaultScope: root.activeVaultScope
           activeFolderScope: root.activeFolderScope
           rawVaultItems: root.rawVaultItems
+          vaultFolders: root.vaultFolders
           fontFamily: root.fontFamily
           background: root.background
           foreground: root.foreground
@@ -2951,11 +3610,12 @@ Item {
             root.actionPaletteIndex = 0
             root.showActionPalette = true
           }
-          onExportSshKeyRequested: {
-            if (root.selectedItem && root.selectedItem.type_name === "ssh_key") {
-              root.openSshKeyModal("export", root.selectedItem)
+          onEditItemRequested: {
+            if (root.selectedItem && CipherMutation.isEditableType(root.selectedItem)) {
+              root.openCipherEditModal(root.selectedItem)
             }
           }
+          onManageFoldersRequested: root.openFolderManagerModal()
         }
 
         // 2. Main Content Center View
@@ -3017,6 +3677,8 @@ Item {
                 visible: root.selectedItem !== null && !root.showCipherEditor
                 item: root.selectedItem
                 isFavoriteMutating: cipherFavoriteProc.running && cipherFavoriteProc.itemId === (root.selectedItem ? root.selectedItem.id : "")
+                isAttachmentMutating: root.isAttachmentMutating && root.attachmentMutatingItemId === (root.selectedItem ? root.selectedItem.id : "")
+                attachmentErrorMessage: root.attachmentErrorMessage
                 currentTotp: root.currentTotp
                 showPasswordRevealed: root.showPasswordRevealed
                 showPrivateKeyRevealed: root.showPrivateKeyRevealed
@@ -3033,10 +3695,14 @@ Item {
                 onCopyRequested: function(text, isSensitive, label) { root.copyToClipboard(text, isSensitive, label) }
                 onViewAttachmentRequested: function(item, att) { root.viewAttachment(item, att) }
                 onDownloadAttachmentRequested: function(item, att) { root.downloadAttachment(item, att) }
+                onUploadAttachmentRequested: function(item) { root.openUploadAttachmentDialog(item) }
+                onDeleteAttachmentRequested: function(item, att) { root.openDeleteAttachmentModal(item, att) }
                 onExportSshKeyRequested: function(item) { root.openSshKeyModal("export", item) }
                 onEditRequested: function(item) { root.openCipherEditModal(item) }
                 onFavoriteToggled: function(item) { root.toggleCipherFavorite(item) }
                 onDeleteRequested: function(item) { root.openDeleteCipherModal(item) }
+                onShareRequested: function(item) { root.openShareCipherModal(item) }
+                onCollectionsRequested: function(item) { root.openCollectionAssignModal(item) }
                 onClosePreviewRequested: {
                   var prevItem = root.activeAttachmentPreview ? (root.activeAttachmentPreview.item_id || "") : ""
                   root.activeAttachmentPreview = null
@@ -3078,6 +3744,8 @@ Item {
                 mode: root.cipherEditorEditItem ? "edit" : "create"
                 cipherType: root.cipherEditorType
                 folders: root.getAvailableFolders()
+                organizations: root.vaultOrganizations
+                collections: root.vaultCollections
                 defaultFolderId: root.cipherEditorDefaultFolderId
                 originalItem: root.cipherEditorEditItem
                 isEngineOutdated: root.isGeneratorEngineOutdated
@@ -3395,6 +4063,115 @@ Item {
           }
         }
       }
+
+      // 10a. Delete confirmation for Cipher Attachments.
+      DeleteAttachmentModal {
+        id: deleteAttachmentModalComponent
+        active: root.showDeleteAttachmentModal
+        itemName: root.deleteAttachmentItem ? (root.deleteAttachmentItem.name || "Untitled") : ""
+        attachmentName: root.deleteAttachmentTarget ? (root.deleteAttachmentTarget.fileName || "attachment") : ""
+        attachmentSize: root.deleteAttachmentTarget ? (root.deleteAttachmentTarget.sizeName || "") : ""
+        fontFamily: root.fontFamily
+        foreground: root.foreground
+        accent: root.accent
+        muted: root.muted
+        cardBackground: Commons.Color.popups.background
+        borderColor: Commons.Color.popups.border
+        onConfirmRequested: { root.submitAttachmentDelete() }
+        onCloseRequested: {
+          if (!deleteAttachmentModalComponent.isBusy) {
+            root.showDeleteAttachmentModal = false
+            root.deleteAttachmentItem = null
+            root.deleteAttachmentTarget = null
+          }
+        }
+      }
+
+      FileDialog {
+        id: attachmentFileDialog
+        title: "Select file to attach"
+        fileMode: FileDialog.OpenFile
+        onAccepted: {
+          var targetItem = root.uploadAttachmentTargetItem
+          root.uploadAttachmentTargetItem = null
+          var localPath = CipherMutation.localPathFromFileUrl(selectedFile)
+          if (targetItem && localPath) {
+            root.submitAttachmentUpload(targetItem, localPath)
+          }
+          if (!root.hasActiveModal) root.restoreSearchFocus()
+        }
+        onRejected: {
+          root.uploadAttachmentTargetItem = null
+          if (!root.hasActiveModal) root.restoreSearchFocus()
+        }
+      }
+
+      // 10b. Share Cipher modal for personal-to-Organization ownership transfer.
+      ShareCipherModal {
+        id: shareCipherModalComponent
+        active: root.showShareCipherModal
+        itemName: root.shareCipherItem ? (root.shareCipherItem.name || "Untitled") : ""
+        organizations: root.vaultOrganizations
+        collections: root.vaultCollections
+        fontFamily: root.fontFamily
+        foreground: root.foreground
+        accent: root.accent
+        muted: root.muted
+        cardBackground: Commons.Color.popups.background
+        borderColor: Commons.Color.popups.border
+        onConfirmRequested: function(orgId, colIds) { root.submitCipherShare(orgId, colIds) }
+        onCloseRequested: {
+          if (!shareCipherModalComponent.isBusy) {
+            root.showShareCipherModal = false
+            root.shareCipherItem = null
+          }
+        }
+      }
+
+      // 10c. Collection Assignment modal for Organization Ciphers.
+      CollectionAssignModal {
+        id: collectionAssignModalComponent
+        active: root.showCollectionAssignModal
+        itemName: root.collectionAssignItem ? (root.collectionAssignItem.name || "Untitled") : ""
+        organizationId: root.collectionAssignItem ? (root.collectionAssignItem.organization_id || "") : ""
+        organizationName: root.collectionAssignItem ? (root.collectionAssignItem.organization_name || "") : ""
+        initialCollectionIds: root.collectionAssignItem && Array.isArray(root.collectionAssignItem.collection_ids) ? root.collectionAssignItem.collection_ids : []
+        collections: root.vaultCollections
+        fontFamily: root.fontFamily
+        foreground: root.foreground
+        accent: root.accent
+        muted: root.muted
+        cardBackground: Commons.Color.popups.background
+        borderColor: Commons.Color.popups.border
+        onConfirmRequested: function(colIds) { root.submitCipherCollections(colIds) }
+        onCloseRequested: {
+          if (!collectionAssignModalComponent.isBusy) {
+            root.showCollectionAssignModal = false
+            root.collectionAssignItem = null
+          }
+        }
+      }
+
+      // 11. Folder Manager Modal (Create / Rename / Delete Folders)
+      FolderManagerModal {
+        id: folderManagerModalComponent
+        active: root.showFolderManagerModal
+        folders: root.vaultFolders
+        fontFamily: root.fontFamily
+        foreground: root.foreground
+        accent: root.accent
+        muted: root.muted
+        cardBackground: Commons.Color.popups.background
+        borderColor: Commons.Color.popups.border
+        onCreateRequested: function(name) { root.submitFolderCreate(name) }
+        onRenameRequested: function(folderId, newName) { root.submitFolderRename(folderId, newName) }
+        onDeleteRequested: function(folderId) { root.submitFolderDelete(folderId) }
+        onCloseRequested: {
+          if (!folderManagerModalComponent.isBusy) {
+            root.showFolderManagerModal = false
+          }
+        }
+      }
     }
   }
 
@@ -3503,6 +4280,7 @@ Item {
     property int revision: 0
     property string createdType: "login"
     property string createdFolderId: ""
+    property string createdOrganizationId: ""
     property string createdName: ""
     property bool errorReported: false
     property string lastStderr: ""
@@ -3698,6 +4476,64 @@ Item {
   }
 
   Process {
+    id: cipherFolderAssignProc
+    property string payload: ""
+    property int revision: 0
+    property string itemId: ""
+    property string itemName: ""
+    property string previousFolderId: ""
+    property string previousFolderName: ""
+    property string nextFolderId: ""
+    property string nextFolderName: ""
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdinEnabled: true
+    onStarted: {
+      if (payload) {
+        write(payload + "\n")
+        payload = ""
+      }
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (cipherFolderAssignProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") return
+        var raw = (text || "").trim()
+        var data = null
+        try {
+          if (raw) data = JSON.parse(raw)
+        } catch (e) {}
+        if (data && data.ok) {
+          cipherFolderAssignProc.errorReported = true
+          root.handleCipherFolderAssignSuccess(data)
+          return
+        }
+        cipherFolderAssignProc.errorReported = true
+        var errMsg = (data && data.error) ? data.error : ""
+        if (!errMsg) errMsg = cipherFolderAssignProc.lastStderr.replace(/^Error:\s*/i, "")
+        if (!errMsg) errMsg = "Folder update failed."
+        root.handleCipherFolderAssignFailure(errMsg)
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        cipherFolderAssignProc.lastStderr = (text || "").trim()
+        root.handleProcessStderr(text, "omawarden:vault")
+      }
+    }
+    onExited: function(code) {
+      if (cipherFolderAssignProc.errorReported) return
+      if (cipherFolderAssignProc.revision !== root.vaultRevision) return
+      if (code !== 0) {
+        root.handleCipherFolderAssignFailure("Process exited with error code " + code)
+      }
+    }
+  }
+
+  Process {
     id: cipherDeleteProc
     property int revision: 0
     property string itemId: ""
@@ -3744,6 +4580,121 @@ Item {
       if (cipherDeleteProc.revision !== root.vaultRevision) return
       if (code !== 0) {
         root.handleCipherDeleteFailure("Process exited with error code " + code)
+      }
+    }
+  }
+
+  Process {
+    id: cipherShareProc
+    property int revision: 0
+    property string itemId: ""
+    property string itemName: ""
+    property string organizationId: ""
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (cipherShareProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") {
+          root.showShareCipherModal = false
+          root.shareCipherItem = null
+          return
+        }
+        var raw = (text || "").trim()
+        var data = null
+        try {
+          if (raw) data = JSON.parse(raw)
+        } catch (e) {}
+        if (data && data.ok) {
+          cipherShareProc.errorReported = true
+          root.handleCipherShareSuccess(data)
+          return
+        }
+        cipherShareProc.errorReported = true
+        var errMsg = (data && data.error) ? data.error : ""
+        if (!errMsg) errMsg = cipherShareProc.lastStderr.replace(/^Error:\s*/i, "")
+        if (!errMsg) errMsg = "Failed to share cipher to Organization."
+        root.handleCipherShareFailure(errMsg)
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var cleaned = (text || "").trim()
+        cipherShareProc.lastStderr = cleaned
+        root.handleProcessStderr(text, "omawarden:vault")
+        if (cleaned && cipherShareProc.revision === root.vaultRevision) {
+          var sanitized = cleaned.replace(/^Error:\s*/i, "")
+          if (sanitized && shareCipherModalComponent && !shareCipherModalComponent.errorMessage && !cipherShareProc.errorReported) {
+            shareCipherModalComponent.errorMessage = sanitized
+          }
+        }
+      }
+    }
+    onExited: function(code) {
+      if (cipherShareProc.errorReported) return
+      if (cipherShareProc.revision !== root.vaultRevision) return
+      if (code !== 0) {
+        root.handleCipherShareFailure("Process exited with error code " + code)
+      }
+    }
+  }
+
+  Process {
+    id: cipherCollectionsProc
+    property int revision: 0
+    property string itemId: ""
+    property string itemName: ""
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (cipherCollectionsProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") {
+          root.showCollectionAssignModal = false
+          root.collectionAssignItem = null
+          return
+        }
+        var raw = (text || "").trim()
+        var data = null
+        try {
+          if (raw) data = JSON.parse(raw)
+        } catch (e) {}
+        if (data && data.ok) {
+          cipherCollectionsProc.errorReported = true
+          root.handleCipherCollectionsSuccess(data)
+          return
+        }
+        cipherCollectionsProc.errorReported = true
+        var errMsg = (data && data.error) ? data.error : ""
+        if (!errMsg) errMsg = cipherCollectionsProc.lastStderr.replace(/^Error:\s*/i, "")
+        if (!errMsg) errMsg = "Failed to update cipher collections."
+        root.handleCipherCollectionsFailure(errMsg)
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var cleaned = (text || "").trim()
+        cipherCollectionsProc.lastStderr = cleaned
+        root.handleProcessStderr(text, "omawarden:vault")
+        if (cleaned && cipherCollectionsProc.revision === root.vaultRevision) {
+          var sanitized = cleaned.replace(/^Error:\s*/i, "")
+          if (sanitized && collectionAssignModalComponent && !collectionAssignModalComponent.errorMessage && !cipherCollectionsProc.errorReported) {
+            collectionAssignModalComponent.errorMessage = sanitized
+          }
+        }
+      }
+    }
+    onExited: function(code) {
+      if (cipherCollectionsProc.errorReported) return
+      if (cipherCollectionsProc.revision !== root.vaultRevision) return
+      if (code !== 0) {
+        root.handleCipherCollectionsFailure("Process exited with error code " + code)
       }
     }
   }
@@ -4014,8 +4965,8 @@ Item {
             // omarchy-bitwarden project; anything else from the update feed
             // falls back to the constructed upstream tag URL.
             var releaseUrl = data.url || ""
-            if (!/^https:\/\/github\.com\/[^\/]+\/omarchy-bitwarden\//.test(releaseUrl)) {
-              releaseUrl = rawTag ? ("https://github.com/icyleaf/omarchy-bitwarden/releases/tag/" + rawTag) : ""
+            if (!/^https:\/\/github\.com\/[^\/]+\/omawarden\//.test(releaseUrl)) {
+              releaseUrl = rawTag ? ("https://github.com/omawarden/omawarden/releases/tag/" + rawTag) : ""
             }
             root.latestReleaseUrl = releaseUrl
             root.latestReleaseTitle = data.name || (cleanTag ? ("omawarden v" + cleanTag) : "")
@@ -4400,27 +5351,62 @@ Item {
 
   Process {
     id: authLockProc
+    property int revision: 0
+    property var lockReply: undefined
+    property var exitResult: null
+    property bool finalized: true
     command: []
+
+    function applyLockResult() {
+      if (finalized || lockReply === undefined || exitResult === null) return
+      finalized = true
+      if (revision !== root.vaultRevision) {
+        root.refreshAuthStatus()
+        return
+      }
+      root.isBusy = false
+      root.statusMessage = ""
+      if (exitResult.code !== 0 || exitResult.status !== 0
+          || !lockReply || lockReply.ok !== true || lockReply.status !== "locked") {
+        root.errorMessage = (lockReply && lockReply.error)
+            ? String(lockReply.error) : "Could not confirm the vault lock. Check auth status and retry."
+        root.logWarn("omarchy:auth", root.errorMessage)
+        root.refreshAuthStatus()
+        return
+      }
+      root.clearSensitiveState()
+      root.authState = ({
+        status: "locked",
+        server_url: (root.authState && root.authState.server_url) || "",
+        user_email: (root.authState && root.authState.user_email) || "",
+        has_session: Boolean(root.authState && root.authState.has_session)
+      })
+      root.errorMessage = ""
+      // Older helpers reported the non-fatal epoch diagnostic in error.
+      var warning = lockReply.warning || lockReply.error
+          || (lockReply.epoch_advanced === false ? "Vault locked. Shared output revocation is pending. Retry locking." : "")
+      root.statusMessage = warning ? String(warning) : "Vault locked."
+      if (warning) root.logWarn("omarchy:auth", String(warning))
+      root.refreshAuthStatus()
+    }
+
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        root.clearSensitiveState()
-        root.authState = ({
-          status: "locked",
-          server_url: (root.authState && root.authState.server_url) || "",
-          user_email: (root.authState && root.authState.user_email) || "",
-          has_session: Boolean(root.authState && root.authState.has_session)
-        })
-        root.refreshAuthStatus()
-        root.isBusy = false
+        try { authLockProc.lockReply = JSON.parse(text) }
+        catch (e) { authLockProc.lockReply = null }
+        authLockProc.applyLockResult()
       }
     }
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.handleProcessStderr(text, "omawarden:auth")
+      onStreamFinished: {
+        if (authLockProc.revision === root.vaultRevision) root.handleProcessStderr(text, "omawarden:auth")
+      }
     }
-    onExited: function(code) {
-      root.isBusy = false
+    onExited: function(code, exitStatus) {
+      authLockProc.exitResult = ({ code: code, status: exitStatus === undefined ? 0 : exitStatus })
+      authLockProc.applyLockResult()
     }
   }
 
@@ -4581,6 +5567,161 @@ Item {
   }
 
   Process {
+    id: orgListProc
+    property int revision: 0
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (orgListProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") return
+        try {
+          var data = JSON.parse((text || "").trim())
+          if (data && data.ok) {
+            orgListProc.errorReported = true
+            root.vaultOrganizations = Array.isArray(data.organizations) ? data.organizations : []
+            root.vaultCollections = Array.isArray(data.collections) ? data.collections : []
+          } else if (data && data.ok === false) {
+            orgListProc.errorReported = true
+            root.logError("omarchy:org", data.error ? String(data.error) : "Failed to load organizations.")
+          }
+        } catch (e) {
+          root.logError("omarchy:org", "Failed to parse organization list: " + e)
+        }
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        orgListProc.lastStderr = (text || "").trim().replace(/^Error:\s*/i, "")
+        root.handleProcessStderr(text, "omawarden:org")
+      }
+    }
+    onExited: function(code) {
+      if (orgListProc.revision !== root.vaultRevision) return
+      if (code !== 0 && !orgListProc.errorReported) {
+        root.logError("omarchy:org", orgListProc.lastStderr || ("Failed to load organizations (exit code " + code + ")."))
+      }
+    }
+  }
+
+  Process {
+    id: folderListProc
+    property int revision: 0
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (folderListProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") return
+        try {
+          var data = JSON.parse((text || "").trim())
+          if (data && data.ok && Array.isArray(data.folders)) {
+            root.vaultFolders = data.folders
+            if (root.activeFolderScope !== "all" && root.activeFolderScope !== "none") {
+              var found = false
+              for (var i = 0; i < data.folders.length; i++) {
+                if (data.folders[i].id === root.activeFolderScope) { found = true; break }
+              }
+              if (!found) root.activeFolderScope = "all"
+            }
+          } else if (data && data.ok === false) {
+            folderListProc.errorReported = true
+            var msg = data.error ? String(data.error) : "Failed to load folders."
+            if (folderManagerModalComponent && root.showFolderManagerModal) {
+              folderManagerModalComponent.errorMessage = msg
+            }
+          }
+        } catch (e) {
+          root.logError("omarchy:folder", "Failed to parse folder list: " + e)
+        }
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var cleaned = (text || "").trim().replace(/^Error:\s*/i, "")
+        if (cleaned.length > 0) {
+          folderListProc.lastStderr = cleaned
+          if (!folderListProc.errorReported && folderManagerModalComponent && root.showFolderManagerModal) {
+            folderManagerModalComponent.errorMessage = cleaned
+          }
+        }
+        root.handleProcessStderr(text, "omawarden:folder")
+      }
+    }
+    onExited: function(code) {
+      if (code !== 0 && !folderListProc.errorReported && folderManagerModalComponent && root.showFolderManagerModal) {
+        folderManagerModalComponent.errorMessage = folderListProc.lastStderr || ("Failed to load folders (exit code " + code + ").")
+      }
+    }
+  }
+
+  Process {
+    id: folderMutateProc
+    property string operation: ""
+    property string targetFolderId: ""
+    property bool errorReported: false
+    property string lastStderr: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (folderManagerModalComponent) folderManagerModalComponent.isBusy = false
+        try {
+          var data = JSON.parse((text || "").trim())
+          if (data && data.ok) {
+            if (folderManagerModalComponent) {
+              folderManagerModalComponent.resetTransientState()
+            }
+            if (folderMutateProc.operation === "delete"
+                && folderMutateProc.targetFolderId
+                && root.activeFolderScope === folderMutateProc.targetFolderId) {
+              root.activeFolderScope = "all"
+            }
+            root.lastVaultItemsRawText = ""
+            root.loadVaultItems()
+            root.loadFolders()
+          } else {
+            folderMutateProc.errorReported = true
+            var msg = (data && data.error) ? String(data.error) : "Folder operation failed."
+            if (folderManagerModalComponent) folderManagerModalComponent.errorMessage = msg
+          }
+        } catch (e) {
+          if (!folderMutateProc.errorReported && (text || "").trim().length > 0) {
+            folderMutateProc.errorReported = true
+            if (folderManagerModalComponent) {
+              folderManagerModalComponent.errorMessage = "Unexpected response from folder operation."
+            }
+          }
+        }
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var cleaned = (text || "").trim().replace(/^Error:\s*/i, "")
+        if (cleaned.length > 0) {
+          folderMutateProc.lastStderr = cleaned
+          if (!folderMutateProc.errorReported && folderManagerModalComponent) {
+            folderManagerModalComponent.errorMessage = cleaned
+          }
+        }
+      }
+    }
+    onExited: function(code) {
+      if (folderManagerModalComponent) folderManagerModalComponent.isBusy = false
+      if (code !== 0 && !folderMutateProc.errorReported && folderManagerModalComponent) {
+        folderManagerModalComponent.errorMessage = folderMutateProc.lastStderr || ("Folder operation failed with exit code " + code)
+      }
+    }
+  }
+
+  Process {
     id: clipCopyProc
     property string secret: ""
     property string successMessage: ""
@@ -4672,8 +5813,6 @@ Item {
               data.attachment_id = attachmentProc.activeAttachmentId
               data.item_id = attachmentProc.activeItemId
               root.activeAttachmentPreview = data
-            } else if (data.action === "view") {
-              root.statusMessage = "Opened " + (data.filename || "attachment") + "."
             } else {
               root.statusMessage = "Saved " + (data.filename || "attachment") + " to " + (data.path || "Downloads")
             }
@@ -4697,6 +5836,142 @@ Item {
       if (attachmentProc.revision !== root.vaultRevision) return
       root.loadingAttachmentId = ""
       if (code !== 0 && !root.errorMessage) root.errorMessage = "Attachment command failed."
+    }
+  }
+
+  Process {
+    id: attachmentUploadProc
+    property int revision: 0
+    property bool errorReported: false
+    property string lastStderr: ""
+    property string itemId: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (attachmentUploadProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") {
+          root.attachmentMutatingItemId = ""
+          return
+        }
+        var raw = (text || "").trim()
+        if (!raw) return
+        var data = null
+        try {
+          data = JSON.parse(raw)
+        } catch (e) {}
+        if (data && data.ok) {
+          attachmentUploadProc.errorReported = true
+          var attName = (data.attachment && data.attachment.fileName) ? data.attachment.fileName : "attachment"
+          root.applyAttachmentMutationSuccess(data.item, "Uploaded attachment '" + attName + "'.", "", "")
+          return
+        }
+        attachmentUploadProc.errorReported = true
+        var errMsg = (data && data.error) ? data.error : ""
+        if (!errMsg) errMsg = attachmentUploadProc.lastStderr.replace(/^Error:\s*/i, "")
+        if (!errMsg) errMsg = "Attachment upload failed."
+        root.handleAttachmentUploadFailure(errMsg)
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (attachmentUploadProc.revision !== root.vaultRevision) return
+        var cleaned = (text || "").trim().replace(/^Error:\s*/i, "")
+        if (cleaned) {
+          attachmentUploadProc.lastStderr = cleaned
+          if (!attachmentUploadProc.errorReported && !root.attachmentErrorMessage) {
+            attachmentUploadProc.errorReported = true
+            root.handleAttachmentUploadFailure(cleaned)
+          }
+        }
+        root.handleProcessStderr(text, "omawarden:attachment:upload")
+      }
+    }
+    onExited: function(code) {
+      if (attachmentUploadProc.revision !== root.vaultRevision) return
+      if (code !== 0 && !attachmentUploadProc.errorReported) {
+        var errMsg = attachmentUploadProc.lastStderr || ("Attachment upload exited with code " + code + ".")
+        root.handleAttachmentUploadFailure(errMsg)
+      } else if (!attachmentUploadProc.errorReported) {
+        root.attachmentMutatingItemId = ""
+      }
+    }
+  }
+
+  Process {
+    id: attachmentDeleteProc
+    property int revision: 0
+    property bool errorReported: false
+    property string lastStderr: ""
+    property string itemId: ""
+    property string attachmentId: ""
+    property string attachmentName: ""
+    command: []
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (attachmentDeleteProc.revision !== root.vaultRevision) return
+        if (!root.authState || root.authState.status !== "unlocked") {
+          root.showDeleteAttachmentModal = false
+          root.deleteAttachmentItem = null
+          root.deleteAttachmentTarget = null
+          root.attachmentMutatingItemId = ""
+          return
+        }
+        var raw = (text || "").trim()
+        if (!raw) return
+        var data = null
+        try {
+          data = JSON.parse(raw)
+        } catch (e) {}
+        if (data && data.ok) {
+          attachmentDeleteProc.errorReported = true
+          if (deleteAttachmentModalComponent) deleteAttachmentModalComponent.isBusy = false
+          root.showDeleteAttachmentModal = false
+          root.deleteAttachmentItem = null
+          root.deleteAttachmentTarget = null
+          var delName = data.file_name || attachmentDeleteProc.attachmentName || "attachment"
+          root.applyAttachmentMutationSuccess(
+            data.item,
+            "Deleted attachment '" + delName + "'.",
+            attachmentDeleteProc.itemId,
+            attachmentDeleteProc.attachmentId
+          )
+          return
+        }
+        attachmentDeleteProc.errorReported = true
+        var errMsg = (data && data.error) ? data.error : ""
+        if (!errMsg) errMsg = attachmentDeleteProc.lastStderr.replace(/^Error:\s*/i, "")
+        if (!errMsg) errMsg = "Attachment deletion failed."
+        root.handleAttachmentDeleteFailure(errMsg)
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (attachmentDeleteProc.revision !== root.vaultRevision) return
+        var cleaned = (text || "").trim().replace(/^Error:\s*/i, "")
+        if (cleaned) {
+          attachmentDeleteProc.lastStderr = cleaned
+          var hasModalErr = Boolean(deleteAttachmentModalComponent && deleteAttachmentModalComponent.errorMessage)
+          if (!attachmentDeleteProc.errorReported && !hasModalErr && !root.attachmentErrorMessage) {
+            attachmentDeleteProc.errorReported = true
+            root.handleAttachmentDeleteFailure(cleaned)
+          }
+        }
+        root.handleProcessStderr(text, "omawarden:attachment:delete")
+      }
+    }
+    onExited: function(code) {
+      if (attachmentDeleteProc.revision !== root.vaultRevision) return
+      if (code !== 0 && !attachmentDeleteProc.errorReported) {
+        var errMsg = attachmentDeleteProc.lastStderr || ("Attachment deletion exited with code " + code + ".")
+        root.handleAttachmentDeleteFailure(errMsg)
+      } else if (!attachmentDeleteProc.errorReported) {
+        if (deleteAttachmentModalComponent) deleteAttachmentModalComponent.isBusy = false
+        root.attachmentMutatingItemId = ""
+      }
     }
   }
 }

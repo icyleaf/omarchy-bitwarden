@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "./IconPolicy.js" as IconPolicy
 import "./CardFormatter.js" as CardFormatter
+import "./CipherMutation.js" as CipherMutation
 import qs.Commons
 import qs.Commons as Commons
 
@@ -27,15 +28,21 @@ ScrollView {
   property string fontFamily: ""
   property bool showWebsiteIcons: false
   property bool isFavoriteMutating: false
+  property bool isAttachmentMutating: false
+  property string attachmentErrorMessage: ""
   readonly property int keyPixelSize: Style.font.caption
   readonly property int valuePixelSize: Style.font.body
 
   signal copyRequested(string text, bool isSensitive, string label)
   signal viewAttachmentRequested(var item, var att)
   signal downloadAttachmentRequested(var item, var att)
+  signal uploadAttachmentRequested(var item)
+  signal deleteAttachmentRequested(var item, var att)
   signal exportSshKeyRequested(var item)
   signal editRequested(var item)
   signal favoriteToggled(var item)
+  signal shareRequested(var item)
+  signal collectionsRequested(var item)
   signal deleteRequested(var item)
   signal closePreviewRequested()
   signal togglePasswordRevealed()
@@ -107,6 +114,15 @@ ScrollView {
     var str = String(uri).trim()
     var match = str.match(/^(?:https?:\/\/)?(?:[^@\n]+@)?(?:www\.)?([^:\/\n?#]+)/i)
     return match ? match[1] : ""
+  }
+
+  // Organization ciphers may carry viewPassword=false (collection hidePasswords,
+  // ADR-0038). The engine withholds the secret itself; the UI must not offer
+  // reveal/copy affordances for it either.
+  function canViewPasswords(target) {
+    if (!target) return false
+    if (!target.organization_id) return true
+    return target.view_password !== false
   }
 
   function getFaviconUrl(item) {
@@ -540,7 +556,7 @@ ScrollView {
 
             GhostIconButton {
               objectName: "favoriteButton"
-              visible: Boolean(inspectorRoot.item && (inspectorRoot.item.type_name === "login" || inspectorRoot.item.type_name === "note"))
+              visible: Boolean(inspectorRoot.item && CipherMutation.canFavorite(inspectorRoot.item))
               isBusy: inspectorRoot.isFavoriteMutating
               enabled: !inspectorRoot.isFavoriteMutating
               Layout.alignment: Qt.AlignVCenter
@@ -625,24 +641,50 @@ ScrollView {
           }
         }
 
-        // Edit and delete controls for mutable ciphers
+        // Edit and delete controls for mutable ciphers (visible for layout stability;
+        // visually disabled when unauthorized on Organization Ciphers)
         GhostIconButton {
           objectName: "editButton"
-          visible: Boolean(inspectorRoot.item && (inspectorRoot.item.type_name === "login" || inspectorRoot.item.type_name === "note"))
+          visible: Boolean(inspectorRoot.item && CipherMutation.isEditableType(inspectorRoot.item))
+          enabled: CipherMutation.canEdit(inspectorRoot.item)
           Layout.alignment: Qt.AlignTop
           iconText: "\uf044"
-          iconColor: inspectorRoot.accent
-          tooltip: "Edit item (Ctrl+E)"
+          iconColor: enabled ? inspectorRoot.accent : inspectorRoot.muted
+          tooltip: enabled ? "Edit item (Ctrl+E)" : (CipherMutation.editGuardError(inspectorRoot.item) || "Edit unavailable")
           fontFamily: inspectorRoot.fontFamily
           onClicked: inspectorRoot.editRequested(inspectorRoot.item)
         }
 
         GhostIconButton {
+          objectName: "shareButton"
+          visible: Boolean(inspectorRoot.item && CipherMutation.canShare(inspectorRoot.item))
+          Layout.alignment: Qt.AlignTop
+          iconText: "\uf1e0"
+          iconColor: inspectorRoot.accent
+          tooltip: "Share to Organization"
+          fontFamily: inspectorRoot.fontFamily
+          onClicked: inspectorRoot.shareRequested(inspectorRoot.item)
+        }
+
+        GhostIconButton {
+          objectName: "collectionsButton"
+          visible: Boolean(inspectorRoot.item && CipherMutation.isOrganizationOwned(inspectorRoot.item) && !inspectorRoot.item.deleted_at)
+          enabled: CipherMutation.canAssignCollections(inspectorRoot.item)
+          Layout.alignment: Qt.AlignTop
+          iconText: "\uf02c"
+          iconColor: enabled ? inspectorRoot.accent : inspectorRoot.muted
+          tooltip: enabled ? "Manage Collections" : (CipherMutation.assignCollectionsGuardError(inspectorRoot.item) || "Manage Collections unavailable")
+          fontFamily: inspectorRoot.fontFamily
+          onClicked: inspectorRoot.collectionsRequested(inspectorRoot.item)
+        }
+
+        GhostIconButton {
           objectName: "deleteButton"
-          visible: Boolean(inspectorRoot.item && (inspectorRoot.item.type_name === "login" || inspectorRoot.item.type_name === "note"))
+          visible: Boolean(inspectorRoot.item && CipherMutation.isMutableType(inspectorRoot.item))
+          enabled: CipherMutation.canDelete(inspectorRoot.item)
           Layout.alignment: Qt.AlignTop
           iconText: "\uf1f8"
-          tooltip: "Delete item (Ctrl+D)"
+          tooltip: enabled ? "Delete item (Ctrl+D)" : (CipherMutation.deleteGuardError(inspectorRoot.item) || "Delete unavailable")
           fontFamily: inspectorRoot.fontFamily
           onClicked: inspectorRoot.deleteRequested(inspectorRoot.item)
         }
@@ -697,7 +739,7 @@ ScrollView {
 
           // Divider (if username and password)
           Rectangle {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.username && inspectorRoot.item.login.password)
+            visible: inspectorRoot.canViewPasswords(inspectorRoot.item) && Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.username && inspectorRoot.item.login.password)
             Layout.fillWidth: true
             height: 1
             color: inspectorRoot.borderColor
@@ -705,7 +747,7 @@ ScrollView {
 
           // Password
           RowLayout {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.password)
+            visible: inspectorRoot.canViewPasswords(inspectorRoot.item) && Boolean(inspectorRoot.item && inspectorRoot.item.login && inspectorRoot.item.login.password)
             Layout.fillWidth: true
             spacing: 8
 
@@ -1233,14 +1275,14 @@ ScrollView {
           }
 
           Rectangle {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.identity && (inspectorRoot.item.identity.address1 || inspectorRoot.item.identity.city))
+            visible: Boolean(inspectorRoot.item && inspectorRoot.item.identity && (inspectorRoot.item.identity.address1 || inspectorRoot.item.identity.address2 || inspectorRoot.item.identity.address3 || inspectorRoot.item.identity.city || inspectorRoot.item.identity.state || inspectorRoot.item.identity.postalCode || inspectorRoot.item.identity.country))
             Layout.fillWidth: true
             height: 1
             color: inspectorRoot.borderColor
           }
 
           RowLayout {
-            visible: Boolean(inspectorRoot.item && inspectorRoot.item.identity && (inspectorRoot.item.identity.address1 || inspectorRoot.item.identity.city))
+            visible: Boolean(inspectorRoot.item && inspectorRoot.item.identity && (inspectorRoot.item.identity.address1 || inspectorRoot.item.identity.address2 || inspectorRoot.item.identity.address3 || inspectorRoot.item.identity.city || inspectorRoot.item.identity.state || inspectorRoot.item.identity.postalCode || inspectorRoot.item.identity.country))
             Layout.fillWidth: true
             spacing: 8
 
@@ -1250,7 +1292,8 @@ ScrollView {
               spacing: 2
               Text { text: "Address"; color: inspectorRoot.muted; font.pixelSize: inspectorRoot.keyPixelSize }
               Text {
-                text: (inspectorRoot.item && inspectorRoot.item.identity) ? [inspectorRoot.item.identity.address1, inspectorRoot.item.identity.address2, inspectorRoot.item.identity.city, inspectorRoot.item.identity.state, inspectorRoot.item.identity.postalCode, inspectorRoot.item.identity.country].filter(Boolean).join(", ") : ""
+                objectName: "identityAddressText"
+                text: (inspectorRoot.item && inspectorRoot.item.identity) ? [inspectorRoot.item.identity.address1, inspectorRoot.item.identity.address2, inspectorRoot.item.identity.address3, inspectorRoot.item.identity.city, inspectorRoot.item.identity.state, inspectorRoot.item.identity.postalCode, inspectorRoot.item.identity.country].filter(Boolean).join(", ") : ""
                 color: inspectorRoot.foreground
                 font.pixelSize: inspectorRoot.valuePixelSize
                 font.weight: Font.Medium
@@ -1264,7 +1307,7 @@ ScrollView {
               iconText: "\uf0c5"
               tooltip: "Copy address"
               onClicked: {
-                var a = [inspectorRoot.item.identity.address1, inspectorRoot.item.identity.address2, inspectorRoot.item.identity.city, inspectorRoot.item.identity.state, inspectorRoot.item.identity.postalCode, inspectorRoot.item.identity.country].filter(Boolean).join(", ")
+                var a = [inspectorRoot.item.identity.address1, inspectorRoot.item.identity.address2, inspectorRoot.item.identity.address3, inspectorRoot.item.identity.city, inspectorRoot.item.identity.state, inspectorRoot.item.identity.postalCode, inspectorRoot.item.identity.country].filter(Boolean).join(", ")
                 inspectorRoot.copyRequested(a, false, "address")
               }
             }
@@ -1576,7 +1619,13 @@ ScrollView {
       // ATTACHMENTS LIST SECTION
       // --------------------------------------------------
       Rectangle {
-        visible: Boolean(inspectorRoot.item && inspectorRoot.item.attachments && inspectorRoot.item.attachments.length > 0)
+        objectName: "attachmentsSection"
+        visible: Boolean(
+          inspectorRoot.item && (
+            (inspectorRoot.item.attachments && inspectorRoot.item.attachments.length > 0)
+            || CipherMutation.canShowAttachmentMutationControls(inspectorRoot.item)
+          )
+        )
         Layout.fillWidth: true
         implicitHeight: attachmentsColumnLayout.implicitHeight + 20
         radius: 6
@@ -1590,10 +1639,117 @@ ScrollView {
           anchors.margins: 10
           spacing: 8
 
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+              objectName: "attachmentsHeaderTitle"
+              text: "Attachments (" + (inspectorRoot.item ? (inspectorRoot.item.attachments ? inspectorRoot.item.attachments.length : 0) : 0) + ")"
+              color: inspectorRoot.muted
+              font.pixelSize: inspectorRoot.keyPixelSize
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Text {
+              objectName: "attachmentBusyLabel"
+              visible: inspectorRoot.isAttachmentMutating
+              text: "Updating..."
+              color: inspectorRoot.muted
+              font.pixelSize: Style.font.caption
+            }
+
+            Rectangle {
+              id: attachFileButton
+              objectName: "attachFileButton"
+              property string tooltip: CipherMutation.canMutateAttachments(inspectorRoot.item)
+                ? "Attach file"
+                : (CipherMutation.attachmentMutationGuardError(inspectorRoot.item) || "Attach unavailable")
+              visible: CipherMutation.canShowAttachmentMutationControls(inspectorRoot.item)
+              enabled: !inspectorRoot.isAttachmentMutating && CipherMutation.canMutateAttachments(inspectorRoot.item)
+              implicitWidth: attachBtnRow.implicitWidth + 14
+              implicitHeight: 24
+              radius: 4
+              opacity: enabled ? 1.0 : 0.45
+              color: attachMouse.containsMouse && enabled
+                ? Qt.rgba(inspectorRoot.accent.r, inspectorRoot.accent.g, inspectorRoot.accent.b, 0.16)
+                : Qt.rgba(inspectorRoot.foreground.r, inspectorRoot.foreground.g, inspectorRoot.foreground.b, 0.06)
+              border.color: attachMouse.containsMouse && enabled ? inspectorRoot.accent : inspectorRoot.borderColor
+              border.width: 1
+              ToolTip.visible: Boolean(tooltip && attachMouse.containsMouse)
+              ToolTip.delay: 400
+              ToolTip.text: tooltip
+
+              RowLayout {
+                id: attachBtnRow
+                anchors.centerIn: parent
+                spacing: 4
+
+                Text {
+                  text: "+ Attach"
+                  color: attachMouse.containsMouse && attachFileButton.enabled ? inspectorRoot.accent : inspectorRoot.foreground
+                  font.pixelSize: Style.font.caption
+                  font.weight: Font.Medium
+                }
+              }
+
+              MouseArea {
+                id: attachMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: attachFileButton.enabled
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: inspectorRoot.uploadAttachmentRequested(inspectorRoot.item)
+              }
+            }
+          }
+
+          // Attachment Error Alert Banner
+          Rectangle {
+            objectName: "attachmentErrorBanner"
+            visible: Boolean(inspectorRoot.attachmentErrorMessage)
+            Layout.fillWidth: true
+            implicitHeight: attachmentErrText.implicitHeight + 12
+            radius: 4
+            color: StatusPalette.tint(StatusPalette.error, 0.15)
+            border.color: StatusPalette.error
+            border.width: 1
+
+            RowLayout {
+              anchors.fill: parent
+              anchors.margins: 6
+              spacing: 6
+
+              Text {
+                text: "\uf06a"
+                font.family: inspectorRoot.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                color: StatusPalette.danger
+              }
+
+              Text {
+                id: attachmentErrText
+                text: inspectorRoot.attachmentErrorMessage
+                color: StatusPalette.labelOnTint(StatusPalette.error, 0.15, Commons.Color.popups.background)
+                font.pixelSize: Style.font.bodySmall
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          // Empty state helper when N == 0
           Text {
-            text: "Attachments (" + (inspectorRoot.item ? (inspectorRoot.item.attachments ? inspectorRoot.item.attachments.length : 0) : 0) + ")"
+            objectName: "attachmentsEmptyLabel"
+            visible: Boolean(
+              inspectorRoot.item
+              && (!inspectorRoot.item.attachments || inspectorRoot.item.attachments.length === 0)
+            )
+            Layout.fillWidth: true
+            text: "No attachments yet."
             color: inspectorRoot.muted
-            font.pixelSize: inspectorRoot.keyPixelSize
+            font.pixelSize: Style.font.caption
           }
 
           Repeater {
@@ -1644,6 +1800,7 @@ ScrollView {
                 // View / Preview Ghost Button (Only for previewable attachments)
                 GhostIconButton {
                   visible: inspectorRoot.isAttachmentPreviewable(modelData.fileName)
+                  enabled: !inspectorRoot.isAttachmentMutating
                   iconText: (inspectorRoot.loadingAttachmentId === (modelData.id || modelData.fileName)) ? "\uf021" : "\uf06e"
                   tooltip: "Preview attachment"
                   onClicked: inspectorRoot.viewAttachmentRequested(inspectorRoot.item, modelData)
@@ -1651,9 +1808,22 @@ ScrollView {
 
                 // Download Ghost Button
                 GhostIconButton {
+                  enabled: !inspectorRoot.isAttachmentMutating
                   iconText: "\uf019"
                   tooltip: "Download attachment"
                   onClicked: inspectorRoot.downloadAttachmentRequested(inspectorRoot.item, modelData)
+                }
+
+                // Delete Attachment Ghost Button
+                GhostIconButton {
+                  objectName: "deleteAttachmentButton_" + index
+                  visible: CipherMutation.canShowAttachmentMutationControls(inspectorRoot.item)
+                  enabled: !inspectorRoot.isAttachmentMutating && CipherMutation.canMutateAttachments(inspectorRoot.item)
+                  iconText: "\uf1f8"
+                  tooltip: CipherMutation.canMutateAttachments(inspectorRoot.item)
+                    ? "Delete attachment"
+                    : (CipherMutation.attachmentMutationGuardError(inspectorRoot.item) || "Delete attachment unavailable")
+                  onClicked: inspectorRoot.deleteAttachmentRequested(inspectorRoot.item, modelData)
                 }
               }
             }

@@ -118,6 +118,115 @@ Item {
 
       // 2. Delete uses the widely available FA4 trash glyph.
       var deleteButton = findChildByName(inspector, "deleteButton")
+      var editButton = findChildByName(inspector, "editButton")
+      var shareButton = findChildByName(inspector, "shareButton")
+      var collectionsButton = findChildByName(inspector, "collectionsButton")
+      check(shareButton !== null && shareButton.visible === true,
+            "shareButton is visible on personal non-trashed Cipher")
+      check(collectionsButton !== null && collectionsButton.visible === false,
+            "collectionsButton is hidden on personal Cipher")
+      // Permission-aware Inspector controls on read-only Organization Cipher:
+      // Favorite stays enabled; Edit & Delete remain visible for layout stability
+      // but render visually disabled; Share is hidden on Organization Ciphers.
+      inspector.item = {
+        id: "org-ro-1",
+        name: "Shared Corp",
+        type_name: "login",
+        favorite: false,
+        organization_id: "org-1",
+        organization_name: "Acme Corp",
+        edit: false,
+        view_password: false,
+        can_delete: false,
+        can_restore: false,
+        login: { username: "svc", password: "secret", uris: [] },
+        fields: [],
+        attachments: []
+      }
+      check(shareButton && shareButton.visible === false,
+            "shareButton is hidden on Organization-owned Cipher")
+      check(collectionsButton && collectionsButton.visible && collectionsButton.enabled === false,
+            "collectionsButton stays visible and renders disabled on read-only Organization Cipher")
+      check(favoriteButton && favoriteButton.visible && favoriteButton.enabled === true,
+            "favoriteButton stays visible and enabled on read-only Organization Cipher")
+      check(editButton && editButton.visible && editButton.enabled === false,
+            "editButton stays visible for layout stability and renders disabled on read-only Organization Cipher")
+      check(deleteButton && deleteButton.visible && deleteButton.enabled === false,
+            "deleteButton stays visible for layout stability and renders disabled on non-deletable Organization Cipher")
+      // Writable Organization Cipher (edit && view_password) enables editButton
+      inspector.item = {
+        id: "org-w-1",
+        name: "Shared Writable",
+        type_name: "login",
+        favorite: false,
+        organization_id: "org-1",
+        organization_name: "Acme Corp",
+        edit: true,
+        view_password: true,
+        can_delete: false,
+        can_restore: false,
+        login: { username: "svc", password: "secret", uris: [] },
+        fields: [],
+        attachments: []
+      }
+      check(editButton && editButton.visible && editButton.enabled === true,
+            "editButton is enabled on writable Organization Cipher (edit && view_password)")
+      check(collectionsButton && collectionsButton.visible && collectionsButton.enabled === true,
+            "collectionsButton is enabled on writable Organization Cipher (edit && view_password)")
+      check(deleteButton && deleteButton.visible && deleteButton.enabled === false,
+            "deleteButton stays disabled on LimitItemDeletion Organization Cipher (edit: true, can_delete: false)")
+      // Deletable Organization Cipher (can_delete: true) enables deleteButton
+      inspector.item = {
+        id: "org-del-1",
+        name: "Shared Deletable",
+        type_name: "login",
+        favorite: false,
+        organization_id: "org-1",
+        organization_name: "Acme Corp",
+        edit: true,
+        view_password: true,
+        can_delete: true,
+        can_restore: true,
+        login: { username: "svc", password: "secret", uris: [] },
+        fields: [],
+        attachments: []
+      }
+      check(deleteButton && deleteButton.visible && deleteButton.enabled === true,
+            "deleteButton is enabled on Organization Cipher with can_delete: true")
+      // Hidden-password Organization Cipher (edit && !view_password) disables editButton
+      inspector.item = {
+        id: "org-hp-1",
+        name: "Shared Hidden",
+        type_name: "login",
+        favorite: false,
+        organization_id: "org-1",
+        organization_name: "Acme Corp",
+        edit: true,
+        view_password: false,
+        can_delete: false,
+        can_restore: false,
+        login: { username: "svc", password: "secret", uris: [] },
+        fields: [],
+        attachments: []
+      }
+      check(editButton && editButton.visible && editButton.enabled === false,
+            "editButton stays disabled on Organization Cipher with hidden passwords")
+      // Restore personal item for subsequent layout assertions
+      inspector.item = {
+        id: "test-login",
+        name: "GitHub",
+        type_name: "login",
+        favorite: true,
+        folder_name: "Development",
+        organization_name: "Acme Corp",
+        login: {
+          username: "octocat",
+          password: "secretpassword",
+          uris: [{ uri: "https://github.com" }]
+        },
+        fields: [],
+        attachments: []
+      }
       check(deleteButton !== null, "Inspector exposes a deleteButton control")
       if (deleteButton) {
         check(deleteButton.iconText === "\uf1f8", "deleteButton uses the trash glyph")
@@ -160,6 +269,31 @@ Item {
       if (categoryLabel && folderBadge && orgBadge) {
         check(categoryLabel.parent === folderBadge.parent && folderBadge.parent === orgBadge.parent,
               "folder and org badges are placed in the subtitle row alongside categoryLabel")
+      }
+
+      // 6. Identity Inspector displays address3 when present
+      inspector.item = {
+        id: "test-identity",
+        name: "Work Identity",
+        type_name: "identity",
+        favorite: false,
+        identity: {
+          firstName: "Ada",
+          lastName: "Lovelace",
+          address1: "12 St James Sq",
+          address2: "Floor 2",
+          address3: "Suite B",
+          city: "London",
+          country: "UK"
+        },
+        fields: [],
+        attachments: []
+      }
+      var idAddressText = findChildByName(inspector, "identityAddressText")
+      check(idAddressText !== null, "Inspector exposes identityAddressText")
+      if (idAddressText) {
+        check(idAddressText.text.indexOf("Suite B") !== -1,
+              "Inspector displays address3 in the formatted identity address (" + idAddressText.text + ")")
       }
 
       if (failures > 0) {

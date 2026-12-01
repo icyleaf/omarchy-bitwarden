@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "./CardFormatter.js" as CardFormatter
+import "./CipherMutation.js" as CipherMutation
 import qs.Commons
 import qs.Commons as Commons
 
@@ -23,8 +25,10 @@ ScrollView {
 
   property bool active: false
   property string mode: "create" // "create" | "edit"
-  property string cipherType: "login" // "login" | "note"
+  property string cipherType: "login" // "login" | "note" | "card" | "identity" | "ssh_key"
   property var folders: [] // [{ id, name }]
+  property var organizations: [] // [{ id, name }]
+  property var collections: [] // [{ id, organization_id, name, read_only, hide_passwords, manage }]
   property string defaultFolderId: ""
   // In edit mode this is the selected vault item. Saving diffs against it.
   property var originalItem: null
@@ -49,18 +53,55 @@ ScrollView {
 
   readonly property color textOnAccent: StatusPalette.textOn(accent)
   readonly property bool isLogin: cipherType === "login"
+  readonly property bool isCard: cipherType === "card"
+  readonly property bool isIdentity: cipherType === "identity"
+  readonly property bool isSshKey: cipherType === "ssh_key"
   readonly property bool isEdit: mode === "edit"
-  readonly property string title: isEdit ? "Edit Item" : (isLogin ? "New Login" : "New Secure Note")
+  readonly property string title: isEdit ? "Edit Item" : (isLogin ? "New Login" : (isCard ? "New Card" : (isIdentity ? "New Identity" : "New Secure Note")))
   // Recomputed on every form mutation so the discard guard stays accurate even
   // when the user reverts their edits back to the original cipher.
   property bool isDirty: false
 
   // Editable form state.
+  property string organizationId: ""
+  property var selectedCollectionIds: []
+  readonly property bool canSubmit: !isBusy && (isEdit || !organizationId || (selectedCollectionIds && selectedCollectionIds.length > 0))
   property string cipherName: ""
   property string folderId: ""
   property string username: ""
   property string password: ""
   property bool passwordRevealed: false
+  property string totp: ""
+  property bool totpRevealed: false
+  property string cardholderName: ""
+  property string cardBrand: ""
+  property bool cardBrandManual: false
+  property bool isResettingForm: false
+  property string cardNumber: ""
+  property bool cardNumberRevealed: false
+  property string cardExpMonth: ""
+  property string cardExpYear: ""
+  property string cardCode: ""
+  property bool cardCodeRevealed: false
+  property string idTitle: ""
+  property string idFirstName: ""
+  property string idMiddleName: ""
+  property string idLastName: ""
+  property string idUsername: ""
+  property string idCompany: ""
+  property string idSsn: ""
+  property bool idSsnRevealed: false
+  property string idPassportNumber: ""
+  property string idLicenseNumber: ""
+  property string idEmail: ""
+  property string idPhone: ""
+  property string idAddress1: ""
+  property string idAddress2: ""
+  property string idAddress3: ""
+  property string idCity: ""
+  property string idState: ""
+  property string idPostalCode: ""
+  property string idCountry: ""
   property string notes: ""
 
   signal submitRequested(var payload)
@@ -114,7 +155,22 @@ ScrollView {
     return out
   }
 
-  function originalUriValues() {
+  function currentUriEntries() {
+    var out = []
+    for (var u = 0; u < uriModel.count; u++) {
+      var row = uriModel.get(u)
+      var uri = String(row.uri || "").trim()
+      if (uri.length > 0) {
+        out.push({
+          uri: uri,
+          match: CipherMutation.uriMatchRuleToWire(row.matchRule)
+        })
+      }
+    }
+    return out
+  }
+
+  function originalUriEntries() {
     var out = []
     if (!originalItem || !originalItem.login || !originalItem.login.uris) return out
     var src = originalItem.login.uris
@@ -122,7 +178,10 @@ ScrollView {
       var raw = src[i]
       var value = (typeof raw === "string") ? raw : ((raw && raw.uri) ? raw.uri : "")
       value = String(value || "").trim()
-      if (value.length > 0) out.push(value)
+      var matchVal = (raw && typeof raw === "object")
+        ? CipherMutation.uriMatchRuleToWire(raw.match)
+        : null
+      if (value.length > 0) out.push({ uri: value, match: matchVal })
     }
     return out
   }
@@ -140,6 +199,36 @@ ScrollView {
     username = ""
     password = ""
     passwordRevealed = false
+    totp = ""
+    totpRevealed = false
+    cardholderName = ""
+    cardBrand = ""
+    cardBrandManual = false
+    cardNumber = ""
+    cardNumberRevealed = false
+    cardExpMonth = ""
+    cardExpYear = ""
+    cardCode = ""
+    cardCodeRevealed = false
+    idTitle = ""
+    idFirstName = ""
+    idMiddleName = ""
+    idLastName = ""
+    idUsername = ""
+    idCompany = ""
+    idSsn = ""
+    idSsnRevealed = false
+    idPassportNumber = ""
+    idLicenseNumber = ""
+    idEmail = ""
+    idPhone = ""
+    idAddress1 = ""
+    idAddress2 = ""
+    idAddress3 = ""
+    idCity = ""
+    idState = ""
+    idPostalCode = ""
+    idCountry = ""
     notes = ""
     uriModel.clear()
     fieldModel.clear()
@@ -148,6 +237,9 @@ ScrollView {
   }
 
   function resetForm() {
+    isResettingForm = true
+    organizationId = ""
+    selectedCollectionIds = []
     clearDraft()
 
     var linked = []
@@ -161,12 +253,42 @@ ScrollView {
       if (isLogin && originalItem.login) {
         username = String(originalItem.login.username || "")
         password = String(originalItem.login.password || "")
+        totp = String(originalItem.login.totp || "")
         var uris = originalItem.login.uris || []
         for (var u = 0; u < uris.length; u++) {
           var rawUri = uris[u]
           var uriValue = (typeof rawUri === "string") ? rawUri : ((rawUri && rawUri.uri) ? rawUri.uri : "")
-          uriModel.append({ uri: String(uriValue || "") })
+          var matchRule = (rawUri && typeof rawUri === "object")
+            ? CipherMutation.normalizeUriMatchRule(rawUri.match)
+            : -1
+          uriModel.append({ uri: String(uriValue || ""), matchRule: matchRule })
         }
+      } else if (isCard && originalItem.card) {
+        cardholderName = String(originalItem.card.cardholderName || "")
+        cardBrand = String(originalItem.card.brand || "")
+        cardNumber = String(originalItem.card.number || "")
+        cardExpMonth = String(originalItem.card.expMonth || "")
+        cardExpYear = String(originalItem.card.expYear || "")
+        cardCode = String(originalItem.card.code || "")
+      } else if (isIdentity && originalItem.identity) {
+        idTitle = String(originalItem.identity.title || "")
+        idFirstName = String(originalItem.identity.firstName || "")
+        idMiddleName = String(originalItem.identity.middleName || "")
+        idLastName = String(originalItem.identity.lastName || "")
+        idUsername = String(originalItem.identity.username || "")
+        idCompany = String(originalItem.identity.company || "")
+        idSsn = String(originalItem.identity.ssn || "")
+        idPassportNumber = String(originalItem.identity.passportNumber || "")
+        idLicenseNumber = String(originalItem.identity.licenseNumber || "")
+        idEmail = String(originalItem.identity.email || "")
+        idPhone = String(originalItem.identity.phone || "")
+        idAddress1 = String(originalItem.identity.address1 || "")
+        idAddress2 = String(originalItem.identity.address2 || "")
+        idAddress3 = String(originalItem.identity.address3 || "")
+        idCity = String(originalItem.identity.city || "")
+        idState = String(originalItem.identity.state || "")
+        idPostalCode = String(originalItem.identity.postalCode || "")
+        idCountry = String(originalItem.identity.country || "")
       }
 
       var fields = originalFields()
@@ -188,8 +310,9 @@ ScrollView {
       folderId = normalizeFolderId(defaultFolderId)
     }
 
-    if (uriModel.count === 0) uriModel.append({ uri: "" })
+    if (uriModel.count === 0) uriModel.append({ uri: "", matchRule: -1 })
     linkedFields = linked
+    isResettingForm = false
     recomputeDirty()
   }
 
@@ -220,11 +343,47 @@ ScrollView {
     if (isLogin) {
       if (String(username || "") !== "") return true
       if (String(password || "") !== "") return true
+      if (String(totp || "") !== "") return true
       for (var u = 0; u < uriModel.count; u++) {
         if (String(uriModel.get(u).uri || "").trim() !== "") return true
       }
+    } else if (isCard) {
+      if (String(cardholderName || "") !== "") return true
+      if (String(cardBrand || "") !== "") return true
+      if (String(cardNumber || "") !== "") return true
+      if (String(cardExpMonth || "") !== "") return true
+      if (String(cardExpYear || "") !== "") return true
+      if (String(cardCode || "") !== "") return true
+    } else if (isIdentity) {
+      var idPairs = identityFieldPairs()
+      for (var ii = 0; ii < idPairs.length; ii++) {
+        if (idPairs[ii][1] !== "") return true
+      }
     }
     return false
+  }
+
+  function identityFieldPairs() {
+    return [
+      ["title", String(idTitle || "")],
+      ["firstName", String(idFirstName || "")],
+      ["middleName", String(idMiddleName || "")],
+      ["lastName", String(idLastName || "")],
+      ["username", String(idUsername || "")],
+      ["company", String(idCompany || "")],
+      ["ssn", String(idSsn || "")],
+      ["passportNumber", String(idPassportNumber || "")],
+      ["licenseNumber", String(idLicenseNumber || "")],
+      ["email", String(idEmail || "")],
+      ["phone", String(idPhone || "")],
+      ["address1", String(idAddress1 || "")],
+      ["address2", String(idAddress2 || "")],
+      ["address3", String(idAddress3 || "")],
+      ["city", String(idCity || "")],
+      ["state", String(idState || "")],
+      ["postalCode", String(idPostalCode || "")],
+      ["country", String(idCountry || "")]
+    ]
   }
 
   function recomputeDirty() {
@@ -234,6 +393,37 @@ ScrollView {
   onCipherNameChanged: recomputeDirty()
   onUsernameChanged: recomputeDirty()
   onPasswordChanged: recomputeDirty()
+  onTotpChanged: recomputeDirty()
+  onCardholderNameChanged: recomputeDirty()
+  onCardBrandChanged: recomputeDirty()
+  onCardNumberChanged: {
+    if (!isResettingForm && isCard && !cardBrandManual && !String(cardBrand || "").trim()) {
+      var suggested = CardFormatter.detectCardBrand(cardNumber)
+      if (suggested) cardBrand = suggested
+    }
+    recomputeDirty()
+  }
+  onCardExpMonthChanged: recomputeDirty()
+  onCardExpYearChanged: recomputeDirty()
+  onCardCodeChanged: recomputeDirty()
+  onIdTitleChanged: recomputeDirty()
+  onIdFirstNameChanged: recomputeDirty()
+  onIdMiddleNameChanged: recomputeDirty()
+  onIdLastNameChanged: recomputeDirty()
+  onIdUsernameChanged: recomputeDirty()
+  onIdCompanyChanged: recomputeDirty()
+  onIdSsnChanged: recomputeDirty()
+  onIdPassportNumberChanged: recomputeDirty()
+  onIdLicenseNumberChanged: recomputeDirty()
+  onIdEmailChanged: recomputeDirty()
+  onIdPhoneChanged: recomputeDirty()
+  onIdAddress1Changed: recomputeDirty()
+  onIdAddress2Changed: recomputeDirty()
+  onIdAddress3Changed: recomputeDirty()
+  onIdCityChanged: recomputeDirty()
+  onIdStateChanged: recomputeDirty()
+  onIdPostalCodeChanged: recomputeDirty()
+  onIdCountryChanged: recomputeDirty()
   onNotesChanged: recomputeDirty()
   onFolderIdChanged: recomputeDirty()
 
@@ -242,7 +432,7 @@ ScrollView {
   // ----------------------------------------------------------------
 
   function addUri() {
-    uriModel.append({ uri: "" })
+    uriModel.append({ uri: "", matchRule: -1 })
   }
 
   function uriAt(index) {
@@ -256,10 +446,16 @@ ScrollView {
     recomputeDirty()
   }
 
+  function setUriMatch(index, matchValue) {
+    if (index < 0 || index >= uriModel.count) return
+    uriModel.setProperty(index, "matchRule", CipherMutation.normalizeUriMatchRule(matchValue))
+    recomputeDirty()
+  }
+
   function removeUri(index) {
     if (index < 0 || index >= uriModel.count) return
     uriModel.remove(index)
-    if (uriModel.count === 0) uriModel.append({ uri: "" })
+    if (uriModel.count === 0) uriModel.append({ uri: "", matchRule: -1 })
     recomputeDirty()
   }
 
@@ -364,6 +560,73 @@ ScrollView {
   // Payload + submission
   // ----------------------------------------------------------------
 
+  function isCollectionWritable(col) {
+    if (!col || !col.id) return false
+    var ro = (col.read_only !== undefined) ? Boolean(col.read_only) : true
+    var mg = Boolean(col.manage)
+    return !ro || mg
+  }
+
+  function writableCollectionsForOrg(orgId) {
+    if (!orgId) return []
+    var src = collections || []
+    var out = []
+    for (var i = 0; i < src.length; i++) {
+      var col = src[i]
+      if (col && col.organization_id === orgId && isCollectionWritable(col)) {
+        out.push(col)
+      }
+    }
+    return out
+  }
+
+  function writableCollectionsForSelectedOrg() {
+    return writableCollectionsForOrg(organizationId)
+  }
+
+  function writableOrganizations() {
+    var orgs = organizations || []
+    var out = []
+    for (var i = 0; i < orgs.length; i++) {
+      var org = orgs[i]
+      if (org && org.id && writableCollectionsForOrg(org.id).length > 0) {
+        out.push(org)
+      }
+    }
+    return out
+  }
+
+  function selectOrganization(orgId) {
+    var next = String(orgId || "")
+    if (organizationId === next) return
+    organizationId = next
+    selectedCollectionIds = []
+    errorMessage = ""
+    if (!isResettingForm) isDirty = true
+  }
+
+  function isCollectionSelected(colId) {
+    var sel = selectedCollectionIds || []
+    return sel.indexOf(colId) !== -1
+  }
+
+  function toggleCollection(colId) {
+    if (!colId || !organizationId) return
+    var allowed = writableCollectionsForSelectedOrg()
+    var valid = false
+    for (var i = 0; i < allowed.length; i++) {
+      if (allowed[i].id === colId) { valid = true; break }
+    }
+    if (!valid) return
+    var next = (selectedCollectionIds || []).slice()
+    var idx = next.indexOf(colId)
+    if (idx >= 0) next.splice(idx, 1)
+    else next.push(colId)
+    selectedCollectionIds = next
+    errorMessage = ""
+    if (!isResettingForm) isDirty = true
+  }
+
   function buildPayload() {
     var trimmedName = String(cipherName || "").trim()
     if (!trimmedName) {
@@ -379,12 +642,39 @@ ScrollView {
       }
     }
 
+    if (isLogin) {
+      var totpError = CipherMutation.validateTotpSeed(totp)
+      if (totpError.length > 0) {
+        errorMessage = totpError
+        return null
+      }
+    }
+
+    if (isCard) {
+      var trimmedYear = String(cardExpYear || "").trim()
+      if (trimmedYear.length > 0 && !/^\d{4}$/.test(trimmedYear)) {
+        errorMessage = "Expiration year must be a 4-digit number (e.g. 2029)."
+        return null
+      }
+    }
+
     if (isEdit && originalItem) return buildEditPayload(trimmedName)
+
+    if (organizationId) {
+      if (!selectedCollectionIds || selectedCollectionIds.length === 0) {
+        errorMessage = "Select at least one collection for this Organization cipher."
+        return null
+      }
+    }
 
     var payload = {
       cipher_type: cipherType,
       name: trimmedName,
       folder_id: folderId ? folderId : null
+    }
+    if (organizationId) {
+      payload.organization_id = organizationId
+      payload.collection_ids = selectedCollectionIds.slice()
     }
 
     if (notes && notes.length > 0) payload.notes = notes
@@ -392,13 +682,27 @@ ScrollView {
     if (isLogin) {
       if (username && username.length > 0) payload.username = username
       if (password && password.length > 0) payload.password = password
+      var trimmedTotp = String(totp || "").trim()
+      if (trimmedTotp.length > 0) payload.totp = trimmedTotp
 
-      var cleanedUris = []
-      for (var u = 0; u < uriModel.count; u++) {
-        var uri = String(uriModel.get(u).uri || "").trim()
-        if (uri.length > 0) cleanedUris.push(uri)
-      }
+      var cleanedUris = currentUriEntries()
       if (cleanedUris.length > 0) payload.uris = cleanedUris
+    } else if (isCard) {
+      var cardObj = {}
+      if (cardholderName && cardholderName.length > 0) cardObj.cardholderName = cardholderName
+      if (cardBrand && cardBrand.length > 0) cardObj.brand = cardBrand
+      if (cardNumber && cardNumber.length > 0) cardObj.number = cardNumber
+      if (cardExpMonth && cardExpMonth.length > 0) cardObj.expMonth = cardExpMonth
+      if (cardExpYear && String(cardExpYear).trim().length > 0) cardObj.expYear = String(cardExpYear).trim()
+      if (cardCode && cardCode.length > 0) cardObj.code = cardCode
+      payload.card = cardObj
+    } else if (isIdentity) {
+      var idObj = {}
+      var idPairs = identityFieldPairs()
+      for (var ii = 0; ii < idPairs.length; ii++) {
+        if (idPairs[ii][1].length > 0) idObj[idPairs[ii][0]] = idPairs[ii][1]
+      }
+      payload.identity = idObj
     }
 
     var fields = []
@@ -440,17 +744,18 @@ ScrollView {
       if (String(password || "") !== String(login.password || "")) {
         payload.password = String(password || "")
       }
-
-      var originalUris = originalUriValues()
-      var currentUris = []
-      for (var u = 0; u < uriModel.count; u++) {
-        var uri = String(uriModel.get(u).uri || "").trim()
-        if (uri.length > 0) currentUris.push(uri)
+      var trimmedTotp = String(totp || "").trim()
+      if (trimmedTotp !== String(login.totp || "").trim()) {
+        payload.totp = trimmedTotp
       }
+
+      var originalUris = originalUriEntries()
+      var currentUris = currentUriEntries()
       var urisMatch = originalUris.length === currentUris.length
       if (urisMatch) {
         for (var c = 0; c < currentUris.length; c++) {
-          if (currentUris[c] !== originalUris[c]) {
+          if (currentUris[c].uri !== originalUris[c].uri
+              || currentUris[c].match !== originalUris[c].match) {
             urisMatch = false
             break
           }
@@ -459,6 +764,41 @@ ScrollView {
       if (!urisMatch) {
         if (currentUris.length === 0 && originalUris.length > 0) payload.clear_uris = true
         else payload.uris = currentUris
+      }
+    } else if (isCard) {
+      var origCard = original.card || {}
+      var cardDiff = {}
+      var cardPairs = [
+        ["cardholderName", String(cardholderName || "")],
+        ["brand", String(cardBrand || "")],
+        ["number", String(cardNumber || "")],
+        ["expMonth", String(cardExpMonth || "")],
+        ["expYear", String(cardExpYear || "").trim()],
+        ["code", String(cardCode || "")]
+      ]
+      for (var ci = 0; ci < cardPairs.length; ci++) {
+        var ck = cardPairs[ci][0]
+        var cv = cardPairs[ci][1]
+        if (cv !== String(origCard[ck] || "")) {
+          cardDiff[ck] = cv
+        }
+      }
+      if (Object.keys(cardDiff).length > 0) {
+        payload.card = cardDiff
+      }
+    } else if (isIdentity) {
+      var origId = original.identity || {}
+      var idDiff = {}
+      var idPairs = identityFieldPairs()
+      for (var ii = 0; ii < idPairs.length; ii++) {
+        var ik = idPairs[ii][0]
+        var iv = idPairs[ii][1]
+        if (iv !== String(origId[ik] || "")) {
+          idDiff[ik] = iv
+        }
+      }
+      if (Object.keys(idDiff).length > 0) {
+        payload.identity = idDiff
       }
     }
 
@@ -587,7 +927,7 @@ ScrollView {
       spacing: 8
 
       Text {
-        text: editorRoot.isLogin ? "\uf023" : "\uf0f6"
+        text: editorRoot.isSshKey ? "\uf084" : (editorRoot.isCard ? "\uf09d" : (editorRoot.isIdentity ? "\uf2c2" : (editorRoot.isLogin ? "\uf023" : "\uf0f6")))
         font.family: editorRoot.fontFamily
         font.pixelSize: Style.font.subtitle
         color: editorRoot.accent
@@ -613,6 +953,41 @@ ScrollView {
       Layout.fillWidth: true
       height: 1
       color: editorRoot.borderColor
+    }
+
+    // SSH Key immutability notice
+    Rectangle {
+      objectName: "sshKeyImmutableNotice"
+      visible: editorRoot.isSshKey
+      Layout.fillWidth: true
+      implicitHeight: sshNoticeText.implicitHeight + 12
+      radius: 4
+      color: StatusPalette.tint(editorRoot.accent, 0.12)
+      border.color: StatusPalette.tint(editorRoot.accent, 0.35)
+      border.width: 1
+
+      RowLayout {
+        anchors.fill: parent
+        anchors.margins: 6
+        spacing: 6
+
+        Text {
+          text: "\uf05a"
+          font.family: editorRoot.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          color: editorRoot.accent
+          Layout.alignment: Qt.AlignTop
+        }
+
+        Text {
+          id: sshNoticeText
+          text: "SSH key material is immutable here; only metadata, custom fields, and notes are editable."
+          color: editorRoot.foreground
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+          Layout.fillWidth: true
+        }
+      }
     }
 
     // Error Alert Banner
@@ -737,6 +1112,160 @@ ScrollView {
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
               onClicked: editorRoot.confirmDiscard()
+            }
+          }
+        }
+      }
+    }
+
+    // Ownership & Collection Picker (Create mode only, when >= 1 Organization has writable Collections)
+    ColumnLayout {
+      objectName: "ownershipSection"
+      visible: !editorRoot.isEdit && editorRoot.writableOrganizations().length > 0
+      Layout.fillWidth: true
+      spacing: 6
+
+      Text {
+        text: "Owner"
+        color: editorRoot.muted
+        font.pixelSize: Style.font.bodySmall
+        font.weight: Font.Medium
+      }
+
+      Flow {
+        Layout.fillWidth: true
+        spacing: 6
+
+        Rectangle {
+          objectName: "ownerPersonalChip"
+          implicitHeight: 26
+          implicitWidth: personalChipRow.implicitWidth + 16
+          radius: 4
+          color: editorRoot.organizationId === "" ? editorRoot.accent : Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: editorRoot.organizationId === "" ? editorRoot.accent : editorRoot.borderColor
+          border.width: 1
+
+          RowLayout {
+            id: personalChipRow
+            anchors.centerIn: parent
+            spacing: 4
+
+            Text {
+              text: "\uf007"
+              font.family: editorRoot.fontFamily
+              font.pixelSize: Style.font.caption
+              color: editorRoot.organizationId === "" ? editorRoot.textOnAccent : editorRoot.muted
+            }
+
+            Text {
+              text: "Personal"
+              font.pixelSize: Style.font.caption
+              font.weight: Font.Medium
+              color: editorRoot.organizationId === "" ? editorRoot.textOnAccent : editorRoot.foreground
+            }
+          }
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: editorRoot.selectOrganization("")
+          }
+        }
+
+        Repeater {
+          model: editorRoot.writableOrganizations()
+
+          Rectangle {
+            required property var modelData
+            readonly property bool selected: editorRoot.organizationId === modelData.id
+            implicitHeight: 26
+            implicitWidth: orgChipRow.implicitWidth + 16
+            radius: 4
+            color: selected ? editorRoot.accent : Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: selected ? editorRoot.accent : editorRoot.borderColor
+            border.width: 1
+
+            RowLayout {
+              id: orgChipRow
+              anchors.centerIn: parent
+              spacing: 4
+
+              Text {
+                text: "\uf1ad"
+                font.family: editorRoot.fontFamily
+                font.pixelSize: Style.font.caption
+                color: selected ? editorRoot.textOnAccent : editorRoot.muted
+              }
+
+              Text {
+                text: modelData.name || "Organization"
+                font.pixelSize: Style.font.caption
+                font.weight: Font.Medium
+                color: selected ? editorRoot.textOnAccent : editorRoot.foreground
+              }
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: editorRoot.selectOrganization(modelData.id)
+            }
+          }
+        }
+      }
+
+      ColumnLayout {
+        objectName: "collectionChecklist"
+        visible: editorRoot.organizationId !== ""
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Collections * (select at least one)"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        Repeater {
+          model: editorRoot.writableCollectionsForSelectedOrg()
+
+          Rectangle {
+            required property var modelData
+            readonly property bool checked: editorRoot.isCollectionSelected(modelData.id)
+            Layout.fillWidth: true
+            implicitHeight: 28
+            radius: 4
+            color: checked ? Qt.rgba(editorRoot.accent.r, editorRoot.accent.g, editorRoot.accent.b, 0.14) : Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.05)
+            border.color: checked ? editorRoot.accent : editorRoot.borderColor
+            border.width: 1
+
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: 8
+              anchors.rightMargin: 8
+              spacing: 8
+
+              Text {
+                text: checked ? "\uf14a" : "\uf096"
+                font.family: editorRoot.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                color: checked ? editorRoot.accent : editorRoot.muted
+              }
+
+              Text {
+                text: modelData.name || "Collection"
+                color: editorRoot.foreground
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+              }
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: editorRoot.toggleCollection(modelData.id)
             }
           }
         }
@@ -1068,6 +1597,74 @@ ScrollView {
         }
       }
 
+      // Authenticator Key (TOTP)
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Authenticator Key (TOTP)"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: 6
+
+          Rectangle {
+            Layout.fillWidth: true
+            height: 32
+            radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: totpInput.activeFocus ? editorRoot.accent : editorRoot.borderColor
+            border.width: 1
+
+            TextInput {
+              id: totpInput
+              anchors.fill: parent
+              anchors.leftMargin: 8
+              anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter
+              color: editorRoot.foreground
+              font.pixelSize: Style.font.body
+              selectByMouse: true
+              clip: true
+              activeFocusOnTab: true
+              echoMode: editorRoot.totpRevealed ? TextInput.Normal : TextInput.Password
+              text: editorRoot.totp
+              onTextChanged: editorRoot.totp = text
+            }
+          }
+
+          Rectangle {
+            Layout.preferredWidth: 32
+            Layout.preferredHeight: 32
+            radius: 4
+            color: totpRevealMouse.containsMouse ? Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.15) : Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.05)
+            border.color: editorRoot.borderColor
+            border.width: 1
+
+            Text {
+              anchors.centerIn: parent
+              text: editorRoot.totpRevealed ? "\uf070" : "\uf06e"
+              font.family: editorRoot.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              color: editorRoot.accent
+            }
+
+            MouseArea {
+              id: totpRevealMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: editorRoot.totpRevealed = !editorRoot.totpRevealed
+            }
+          }
+        }
+      }
+
       // Login URIs
       ColumnLayout {
         Layout.fillWidth: true
@@ -1127,8 +1724,10 @@ ScrollView {
           model: uriModel
 
           delegate: RowLayout {
+            id: uriRow
             required property int index
             required property string uri
+            required property int matchRule
             Layout.fillWidth: true
             spacing: 6
 
@@ -1151,12 +1750,74 @@ ScrollView {
                 selectByMouse: true
                 clip: true
                 activeFocusOnTab: true
-                text: uri
+                text: uriRow.uri
                 onTextChanged: {
-                  if (uri !== text) {
-                    uriModel.setProperty(index, "uri", text)
+                  if (uriRow.uri !== text) {
+                    uriModel.setProperty(uriRow.index, "uri", text)
                     editorRoot.recomputeDirty()
                   }
+                }
+              }
+            }
+
+            ComboBox {
+              id: uriMatchCombo
+              Layout.preferredWidth: 112
+              Layout.preferredHeight: 30
+              model: CipherMutation.URI_MATCH_OPTIONS
+              textRole: "label"
+              currentIndex: CipherMutation.uriMatchRuleIndex(uriRow.matchRule)
+              onActivated: function(idx) {
+                var opt = CipherMutation.URI_MATCH_OPTIONS[idx]
+                editorRoot.setUriMatch(uriRow.index, opt ? opt.wire : null)
+              }
+              background: Rectangle {
+                radius: 4
+                color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+                border.color: uriMatchCombo.activeFocus ? editorRoot.accent : editorRoot.borderColor
+                border.width: 1
+              }
+              contentItem: Text {
+                leftPadding: 8
+                rightPadding: 20
+                text: uriMatchCombo.displayText
+                color: uriRow.matchRule >= 0 ? editorRoot.foreground : editorRoot.muted
+                font.pixelSize: Style.font.caption
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+              }
+              delegate: ItemDelegate {
+                required property int index
+                required property var modelData
+                width: uriMatchCombo.width
+                height: 26
+                highlighted: uriMatchCombo.highlightedIndex === index
+                background: Rectangle {
+                  color: highlighted ? Commons.Color.menu.selectedBackground : "transparent"
+                }
+                contentItem: Text {
+                  text: modelData ? modelData.label : ""
+                  color: highlighted ? Commons.Color.menu.selectedText : editorRoot.foreground
+                  font.pixelSize: Style.font.caption
+                  verticalAlignment: Text.AlignVCenter
+                  elide: Text.ElideRight
+                }
+              }
+              popup: Popup {
+                y: uriMatchCombo.height + 2
+                width: uriMatchCombo.width
+                padding: 2
+                background: Rectangle {
+                  radius: 4
+                  color: Commons.Color.popups.background
+                  border.color: Commons.Color.popups.border
+                  border.width: 1
+                }
+                contentItem: ListView {
+                  clip: true
+                  implicitHeight: Math.min(contentHeight, 200)
+                  model: uriMatchCombo.popup.visible ? uriMatchCombo.delegateModel : null
+                  currentIndex: uriMatchCombo.highlightedIndex
                 }
               }
             }
@@ -1182,8 +1843,775 @@ ScrollView {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: editorRoot.removeUri(index)
+                onClicked: editorRoot.removeUri(uriRow.index)
               }
+            }
+          }
+        }
+      }
+    }
+
+    // Card-only fields
+    ColumnLayout {
+      visible: editorRoot.isCard
+      Layout.fillWidth: true
+      spacing: 12
+
+      // Cardholder Name
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Cardholder Name"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        Rectangle {
+          Layout.fillWidth: true
+          height: 32
+          radius: 4
+          color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: cardholderInput.activeFocus ? editorRoot.accent : editorRoot.borderColor
+          border.width: 1
+
+          TextInput {
+            id: cardholderInput
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            verticalAlignment: Text.AlignVCenter
+            color: editorRoot.foreground
+            font.pixelSize: Style.font.body
+            selectByMouse: true
+            clip: true
+            activeFocusOnTab: true
+            text: editorRoot.cardholderName
+            onTextChanged: editorRoot.cardholderName = text
+          }
+        }
+      }
+
+      // Brand selector
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Brand"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        ComboBox {
+          id: cardBrandCombo
+          Layout.fillWidth: true
+          height: 32
+          model: [""].concat(CardFormatter.STANDARD_BRANDS)
+          currentIndex: Math.max(0, model.indexOf(editorRoot.cardBrand))
+          onActivated: {
+            editorRoot.cardBrandManual = true
+            editorRoot.cardBrand = currentText
+          }
+          displayText: editorRoot.cardBrand ? editorRoot.cardBrand : "Select brand"
+          background: Rectangle {
+            radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: cardBrandCombo.activeFocus ? editorRoot.accent : editorRoot.borderColor
+            border.width: 1
+          }
+          contentItem: Text {
+            leftPadding: 8
+            rightPadding: 24
+            text: cardBrandCombo.displayText
+            color: editorRoot.cardBrand ? editorRoot.foreground : editorRoot.muted
+            font.pixelSize: Style.font.body
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+          }
+          delegate: ItemDelegate {
+            width: cardBrandCombo.width
+            height: 28
+            highlighted: cardBrandCombo.highlightedIndex === index
+            background: Rectangle {
+              color: highlighted ? Commons.Color.menu.selectedBackground : "transparent"
+            }
+            contentItem: Text {
+              text: modelData ? modelData : "Select brand"
+              color: highlighted ? Commons.Color.menu.selectedText : (modelData ? editorRoot.foreground : editorRoot.muted)
+              font.pixelSize: Style.font.bodySmall
+              verticalAlignment: Text.AlignVCenter
+              elide: Text.ElideRight
+            }
+          }
+          popup: Popup {
+            y: cardBrandCombo.height + 2
+            width: cardBrandCombo.width
+            padding: 2
+            background: Rectangle {
+              radius: 4
+              color: Commons.Color.popups.background
+              border.color: Commons.Color.popups.border
+              border.width: 1
+            }
+            contentItem: ListView {
+              clip: true
+              implicitHeight: Math.min(contentHeight, 200)
+              model: cardBrandCombo.popup.visible ? cardBrandCombo.delegateModel : null
+              currentIndex: cardBrandCombo.highlightedIndex
+            }
+          }
+        }
+      }
+
+      // Card Number (masked with reveal toggle)
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Number"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        Rectangle {
+          Layout.fillWidth: true
+          height: 32
+          radius: 4
+          color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: cardNumberInput.activeFocus ? editorRoot.accent : editorRoot.borderColor
+          border.width: 1
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 4
+            spacing: 4
+
+            TextInput {
+              id: cardNumberInput
+              Layout.fillWidth: true
+              verticalAlignment: Text.AlignVCenter
+              color: editorRoot.foreground
+              font.pixelSize: Style.font.body
+              echoMode: editorRoot.cardNumberRevealed ? TextInput.Normal : TextInput.Password
+              selectByMouse: true
+              clip: true
+              activeFocusOnTab: true
+              text: editorRoot.cardNumber
+              onTextChanged: editorRoot.cardNumber = text
+            }
+
+            GhostIconButton {
+              iconText: editorRoot.cardNumberRevealed ? "\uf070" : "\uf06e"
+              tooltip: editorRoot.cardNumberRevealed ? "Hide card number" : "Show card number"
+              fontFamily: editorRoot.fontFamily
+              onClicked: editorRoot.cardNumberRevealed = !editorRoot.cardNumberRevealed
+            }
+          }
+        }
+      }
+
+      // Expiration Month & Year (2-column compact row)
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+
+          Text {
+            text: "Expiration Month"
+            color: editorRoot.muted
+            font.pixelSize: Style.font.bodySmall
+            font.weight: Font.Medium
+          }
+
+          ComboBox {
+            id: cardMonthCombo
+            Layout.fillWidth: true
+            height: 32
+            model: ["", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+            currentIndex: Math.max(0, model.indexOf(editorRoot.cardExpMonth))
+            onActivated: editorRoot.cardExpMonth = currentText
+            displayText: editorRoot.cardExpMonth ? editorRoot.cardExpMonth : "Month"
+            background: Rectangle {
+              radius: 4
+              color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+              border.color: cardMonthCombo.activeFocus ? editorRoot.accent : editorRoot.borderColor
+              border.width: 1
+            }
+            contentItem: Text {
+              leftPadding: 8
+              rightPadding: 24
+              text: cardMonthCombo.displayText
+              color: editorRoot.cardExpMonth ? editorRoot.foreground : editorRoot.muted
+              font.pixelSize: Style.font.body
+              verticalAlignment: Text.AlignVCenter
+              elide: Text.ElideRight
+            }
+            delegate: ItemDelegate {
+              width: cardMonthCombo.width
+              height: 28
+              highlighted: cardMonthCombo.highlightedIndex === index
+              background: Rectangle {
+                color: highlighted ? Commons.Color.menu.selectedBackground : "transparent"
+              }
+              contentItem: Text {
+                text: modelData ? modelData : "Month"
+                color: highlighted ? Commons.Color.menu.selectedText : (modelData ? editorRoot.foreground : editorRoot.muted)
+                font.pixelSize: Style.font.bodySmall
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+              }
+            }
+            popup: Popup {
+              y: cardMonthCombo.height + 2
+              width: cardMonthCombo.width
+              padding: 2
+              background: Rectangle {
+                radius: 4
+                color: Commons.Color.popups.background
+                border.color: Commons.Color.popups.border
+                border.width: 1
+              }
+              contentItem: ListView {
+                clip: true
+                implicitHeight: Math.min(contentHeight, 200)
+                model: cardMonthCombo.popup.visible ? cardMonthCombo.delegateModel : null
+                currentIndex: cardMonthCombo.highlightedIndex
+              }
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+
+          Text {
+            text: "Expiration Year"
+            color: editorRoot.muted
+            font.pixelSize: Style.font.bodySmall
+            font.weight: Font.Medium
+          }
+
+          Rectangle {
+            Layout.fillWidth: true
+            height: 32
+            radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: cardYearInput.activeFocus ? editorRoot.accent : editorRoot.borderColor
+            border.width: 1
+
+            TextInput {
+              id: cardYearInput
+              anchors.fill: parent
+              anchors.leftMargin: 8
+              anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter
+              color: editorRoot.foreground
+              font.pixelSize: Style.font.body
+              selectByMouse: true
+              clip: true
+              maximumLength: 4
+              activeFocusOnTab: true
+              text: editorRoot.cardExpYear
+              onTextChanged: editorRoot.cardExpYear = text
+            }
+          }
+        }
+      }
+
+      // Security Code / CVV (masked with reveal toggle)
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Text {
+          text: "Security Code (CVV)"
+          color: editorRoot.muted
+          font.pixelSize: Style.font.bodySmall
+          font.weight: Font.Medium
+        }
+
+        Rectangle {
+          Layout.fillWidth: true
+          height: 32
+          radius: 4
+          color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: cardCodeInput.activeFocus ? editorRoot.accent : editorRoot.borderColor
+          border.width: 1
+
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 4
+            spacing: 4
+
+            TextInput {
+              id: cardCodeInput
+              Layout.fillWidth: true
+              verticalAlignment: Text.AlignVCenter
+              color: editorRoot.foreground
+              font.pixelSize: Style.font.body
+              echoMode: editorRoot.cardCodeRevealed ? TextInput.Normal : TextInput.Password
+              selectByMouse: true
+              clip: true
+              activeFocusOnTab: true
+              text: editorRoot.cardCode
+              onTextChanged: editorRoot.cardCode = text
+            }
+
+            GhostIconButton {
+              iconText: editorRoot.cardCodeRevealed ? "\uf070" : "\uf06e"
+              tooltip: editorRoot.cardCodeRevealed ? "Hide security code" : "Show security code"
+              fontFamily: editorRoot.fontFamily
+              onClicked: editorRoot.cardCodeRevealed = !editorRoot.cardCodeRevealed
+            }
+          }
+        }
+      }
+    }
+
+    // Identity-only fields (4 flat sections: Personal, Identification, Contact, Address)
+    ColumnLayout {
+      visible: editorRoot.isIdentity
+      Layout.fillWidth: true
+      spacing: 12
+
+      // Section 1: Personal
+      Text {
+        text: "PERSONAL"
+        color: editorRoot.accent
+        font.pixelSize: Style.font.caption
+        font.weight: Font.DemiBold
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.preferredWidth: 110
+          spacing: 4
+          Text { text: "Title"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          ComboBox {
+            id: idTitleCombo
+            Layout.fillWidth: true
+            height: 32
+            model: ["", "Mr", "Mrs", "Ms", "Mx", "Dr"]
+            currentIndex: Math.max(0, model.indexOf(editorRoot.idTitle))
+            onActivated: editorRoot.idTitle = currentText
+            displayText: editorRoot.idTitle ? editorRoot.idTitle : "Title"
+            background: Rectangle {
+              radius: 4
+              color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+              border.color: idTitleCombo.activeFocus ? editorRoot.accent : editorRoot.borderColor
+              border.width: 1
+            }
+            contentItem: Text {
+              leftPadding: 8
+              rightPadding: 24
+              text: idTitleCombo.displayText
+              color: editorRoot.idTitle ? editorRoot.foreground : editorRoot.muted
+              font.pixelSize: Style.font.body
+              verticalAlignment: Text.AlignVCenter
+              elide: Text.ElideRight
+            }
+            delegate: ItemDelegate {
+              width: idTitleCombo.width
+              height: 28
+              highlighted: idTitleCombo.highlightedIndex === index
+              background: Rectangle { color: highlighted ? Commons.Color.menu.selectedBackground : "transparent" }
+              contentItem: Text {
+                text: modelData ? modelData : "None"
+                color: highlighted ? Commons.Color.menu.selectedText : (modelData ? editorRoot.foreground : editorRoot.muted)
+                font.pixelSize: Style.font.bodySmall
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+              }
+            }
+            popup: Popup {
+              y: idTitleCombo.height + 2
+              width: idTitleCombo.width
+              padding: 2
+              background: Rectangle {
+                radius: 4
+                color: Commons.Color.popups.background
+                border.color: Commons.Color.popups.border
+                border.width: 1
+              }
+              contentItem: ListView {
+                clip: true
+                implicitHeight: Math.min(contentHeight, 200)
+                model: idTitleCombo.popup.visible ? idTitleCombo.delegateModel : null
+                currentIndex: idTitleCombo.highlightedIndex
+              }
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "First Name"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idFirstNameInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idFirstNameInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idFirstName; onTextChanged: editorRoot.idFirstName = text
+            }
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Middle Name"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idMiddleNameInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idMiddleNameInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idMiddleName; onTextChanged: editorRoot.idMiddleName = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Last Name"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idLastNameInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idLastNameInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idLastName; onTextChanged: editorRoot.idLastName = text
+            }
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Username"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idUsernameInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idUsernameInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idUsername; onTextChanged: editorRoot.idUsername = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Company"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idCompanyInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idCompanyInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idCompany; onTextChanged: editorRoot.idCompany = text
+            }
+          }
+        }
+      }
+
+      // Section 2: Identification
+      Text {
+        text: "IDENTIFICATION"
+        color: editorRoot.accent
+        font.pixelSize: Style.font.caption
+        font.weight: Font.DemiBold
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+        Text { text: "SSN"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+        Rectangle {
+          Layout.fillWidth: true; height: 32; radius: 4
+          color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: idSsnInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+          RowLayout {
+            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4; spacing: 4
+            TextInput {
+              id: idSsnInput; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter
+              color: editorRoot.foreground; font.pixelSize: Style.font.body
+              echoMode: editorRoot.idSsnRevealed ? TextInput.Normal : TextInput.Password
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idSsn; onTextChanged: editorRoot.idSsn = text
+            }
+            GhostIconButton {
+              iconText: editorRoot.idSsnRevealed ? "\uf070" : "\uf06e"
+              tooltip: editorRoot.idSsnRevealed ? "Hide SSN" : "Show SSN"
+              fontFamily: editorRoot.fontFamily
+              onClicked: editorRoot.idSsnRevealed = !editorRoot.idSsnRevealed
+            }
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Passport Number"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idPassportInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idPassportInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idPassportNumber; onTextChanged: editorRoot.idPassportNumber = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "License Number"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idLicenseInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idLicenseInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idLicenseNumber; onTextChanged: editorRoot.idLicenseNumber = text
+            }
+          }
+        }
+      }
+
+      // Section 3: Contact
+      Text {
+        text: "CONTACT"
+        color: editorRoot.accent
+        font.pixelSize: Style.font.caption
+        font.weight: Font.DemiBold
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Email"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idEmailInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idEmailInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idEmail; onTextChanged: editorRoot.idEmail = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Phone"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idPhoneInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idPhoneInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idPhone; onTextChanged: editorRoot.idPhone = text
+            }
+          }
+        }
+      }
+
+      // Section 4: Address
+      Text {
+        text: "ADDRESS"
+        color: editorRoot.accent
+        font.pixelSize: Style.font.caption
+        font.weight: Font.DemiBold
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 4
+        Text { text: "Address 1"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+        Rectangle {
+          Layout.fillWidth: true; height: 32; radius: 4
+          color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+          border.color: idAddress1Input.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+          TextInput {
+            id: idAddress1Input; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+            verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+            selectByMouse: true; clip: true; activeFocusOnTab: true
+            text: editorRoot.idAddress1; onTextChanged: editorRoot.idAddress1 = text
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Address 2"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idAddress2Input.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idAddress2Input; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idAddress2; onTextChanged: editorRoot.idAddress2 = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Address 3"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idAddress3Input.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idAddress3Input; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idAddress3; onTextChanged: editorRoot.idAddress3 = text
+            }
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "City / Town"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idCityInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idCityInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idCity; onTextChanged: editorRoot.idCity = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "State / Province"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idStateInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idStateInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idState; onTextChanged: editorRoot.idState = text
+            }
+          }
+        }
+      }
+
+      RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Zip / Postal Code"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idPostalCodeInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idPostalCodeInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idPostalCode; onTextChanged: editorRoot.idPostalCode = text
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          spacing: 4
+          Text { text: "Country"; color: editorRoot.muted; font.pixelSize: Style.font.bodySmall; font.weight: Font.Medium }
+          Rectangle {
+            Layout.fillWidth: true; height: 32; radius: 4
+            color: Qt.rgba(editorRoot.foreground.r, editorRoot.foreground.g, editorRoot.foreground.b, 0.08)
+            border.color: idCountryInput.activeFocus ? editorRoot.accent : editorRoot.borderColor; border.width: 1
+            TextInput {
+              id: idCountryInput; anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+              verticalAlignment: Text.AlignVCenter; color: editorRoot.foreground; font.pixelSize: Style.font.body
+              selectByMouse: true; clip: true; activeFocusOnTab: true
+              text: editorRoot.idCountry; onTextChanged: editorRoot.idCountry = text
             }
           }
         }
@@ -1196,7 +2624,7 @@ ScrollView {
       spacing: 4
 
       Text {
-        text: editorRoot.isLogin ? "Notes (optional)" : "Note"
+        text: (editorRoot.isLogin || editorRoot.isCard || editorRoot.isIdentity || editorRoot.isSshKey) ? "Notes (optional)" : "Note"
         color: editorRoot.muted
         font.pixelSize: Style.font.bodySmall
         font.weight: Font.Medium
@@ -1596,11 +3024,12 @@ ScrollView {
       }
 
       Rectangle {
+        objectName: "submitButton"
         implicitHeight: 30
         implicitWidth: 100
         radius: 4
-        color: submitMouse.containsMouse ? Qt.lighter(editorRoot.accent, 1.1) : editorRoot.accent
-        opacity: editorRoot.isBusy ? 0.6 : 1.0
+        color: (editorRoot.canSubmit && submitMouse.containsMouse) ? Qt.lighter(editorRoot.accent, 1.1) : editorRoot.accent
+        opacity: editorRoot.canSubmit ? 1.0 : 0.5
 
         RowLayout {
           anchors.centerIn: parent
@@ -1625,7 +3054,7 @@ ScrollView {
         MouseArea {
           id: submitMouse
           anchors.fill: parent
-          enabled: !editorRoot.isBusy
+          enabled: editorRoot.canSubmit
           hoverEnabled: true
           cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
           onClicked: editorRoot.submit()

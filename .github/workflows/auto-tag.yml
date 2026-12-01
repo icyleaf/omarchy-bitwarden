@@ -19,38 +19,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check omawarden version and tag
-        id: omawarden
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Gate to formal release merges
+        id: release
         run: |
-          CLI_VER=$(grep '^version = ' omawarden/Cargo.toml | head -n 1 | cut -d'"' -f2)
-          TAG_NAME="omawarden-${CLI_VER}"
-          echo "Current omawarden version: ${CLI_VER} (Tag: ${TAG_NAME})"
-          
-          if git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
-            echo "Tag ${TAG_NAME} already exists. Skipping."
-            echo "tagged=false" >> $GITHUB_OUTPUT
+          MSG=$(git log -1 --pretty=%s)
+          if echo "$MSG" | grep -Eq '^bump:'; then
+            echo "release=true" >> $GITHUB_OUTPUT
           else
-            echo "Tag ${TAG_NAME} does not exist. Creating tag..."
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
-            git push origin "${TAG_NAME}"
-            echo "tagged=true" >> $GITHUB_OUTPUT
-            echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
+            echo "release=false" >> $GITHUB_OUTPUT
           fi
-
-      - name: Trigger Omawarden Release Workflow
-        if: steps.omawarden.outputs.tagged == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "Dispatching release-omawarden.yml for ${{ steps.omawarden.outputs.tag_name }}..."
-          gh workflow run release-omawarden.yml -f tag="${{ steps.omawarden.outputs.tag_name }}"
 
       - name: Check omarchy-bitwarden plugin version and tag
         id: plugin
+        if: steps.release.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

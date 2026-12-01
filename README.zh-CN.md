@@ -1,7 +1,7 @@
 # omarchy-bitwarden
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2021-orange.svg)](https://www.rust-lang.org/)
+[![QML](https://img.shields.io/badge/QML-Qt%206-41cd52.svg)](https://www.qt.io/)
 [![Omarchy](https://img.shields.io/badge/Omarchy-Plugin-8b5cf6.svg)](https://github.com/omarchy)
 [![Language: English](https://img.shields.io/badge/Language-English-blue.svg)](README.md)
 
@@ -28,7 +28,7 @@
 | **系统快速解锁**     | **原生 Polkit / 生物识别集成**（软锁定后可通过指纹或系统登录密码快速解锁；用户密钥安全留存于 `mlock` 锁定内存，硬锁定/休眠时自动抹除） | 桌面端支持生物识别（需常驻庞大 Electron 应用） | 无（每次解锁均需输入主密码） |
 | **桌面主题与自适应** | **动态主题体系与 StatusPalette 状态调色板**（全面对齐 Omarchy 深色/浅色主题，零硬编码色值，严格遵循 WCAG 对比度标准） | 标准深色/浅色切换 | 无（纯终端输出） |
 | **双向 TLS (mTLS)**  | **原生支持客户端证书认证（PKCS#12 / PEM）**              | 需配置复杂系统反向代理代理 | 无 |
-| **运行时依赖**       | **100% 独立二进制**（零外部运行时依赖）                 | 完整的 Chromium/Node 运行环境  | 需要 Node.js 环境                                            |
+| **运行时依赖**       | **单一 Rust 二进制**（无需 Node.js / Python / `bw` CLI；系统提供 `libsecret` 与 `wl-clipboard`） | 完整的 Chromium/Node 运行环境  | 需要 Node.js 环境                                            |
 
 ### 性能基准测试与资源占用
 
@@ -70,7 +70,6 @@
 在以下场景中，`rbw` 具有明显优势，读者可根据自身需求合理选型：
 1. **发行版生态与打包成熟度**：`rbw` 已经进入 Arch、Debian、Fedora、Alpine、NixOS 等各大主流发行版的官方源，一行命令即可全局安装；`omawarden` 目前主要通过 AUR 和 GitHub 发布，尚未被各主流发行版官方源收录。
 2. **纯无头环境（Headless / Server）兼容性**：`rbw` 配合 `pinentry-curses` 在纯字符终端、服务器或没有 Secret Service 密钥环服务的极简容器中开箱即用；`omawarden` 强依赖桌面 Secret Service 密钥环服务实现安全存储。
-3. **终端内交互式条目编辑**：`rbw` 提供 `rbw edit` 等命令可随时唤起终端编辑器修改密码库；`omawarden` 目前主要聚焦于检索、提取、复制与生成流程，在终端内直接编辑写回远端的功能暂未支持（已列入后续规划）。
 
 ---
 
@@ -136,12 +135,12 @@ yay -S omawarden-bin
 paru -S omawarden-git
 ```
 
-*(其他 Linux 发行版用户可前往 [GitHub Releases](https://github.com/icyleaf/omarchy-bitwarden/releases) 直接下载预编译二进制，置入 `$PATH` 即可使用)。*
+*(其他 Linux 发行版用户可前往 [Omawarden Engine 发行版](https://github.com/omawarden/omawarden/releases) 直接下载预编译二进制，置入 `$PATH` 即可使用)。*
 
 ### 2. 通过 Omarchy CLI 安装并启用插件
 
 ```bash
-omarchy plugin add https://github.com/icyleaf/omarchy-bitwarden.git --enable
+omarchy plugin add https://github.com/omawarden/omarchy-bitwarden-plugin.git --enable
 ```
 
 ### 3. 配置全局快捷键与窗口规则（在 `~/.config/hypr/bindings.lua` 中配置）
@@ -170,6 +169,15 @@ o.window({ class = "org.quickshell", title = "^Bitwarden$" }, {
 - **`[ AUR: omawarden-bin ]` / `[ AUR: omawarden-git ]`**：由 pacman/AUR 包管理器托管。当有新版本时，点击 `Update (AUR)` 会调用浮动终端启动 paru/yay 执行系统包更新。
 - **`[ System ]`**：非 Arch Linux 系统上通过系统环境变量 `$PATH` 运行手动放置的独立预编译二进制文件。
 - **开发分支更新抑制**：当运行 `omawarden-git` 或带有 `-dev` 后缀的开发版本时，会自动静默常规稳定版更新弹窗，防止误降级。
+
+## 仓库边界
+
+- **本仓库**：Omarchy Shell 的 Overlay 插件、manifest、QML 测试与插件发布工具。
+- **[`omawarden/omawarden`](https://github.com/omawarden/omawarden)**：纯 Rust 引擎与 CLI、其发布流程与 AUR 打包。
+- **[`omawarden/omawarden-app`](https://github.com/omawarden/omawarden-app)**：独立桌面客户端。
+- **[`omawarden/home`](https://github.com/omawarden/home)**：架构决策、术语表、Agent 约定与贡献指南。
+
+插件 ID `icyleaf.bitwarden`、插件路径、XDG 路径、Keyring 条目与守护进程协议均为稳定契约。
 
 ## 更新与卸载
 
@@ -295,7 +303,7 @@ flowchart TD
 4. **确定性主密钥内存清零销毁（`zeroize`）**：所有对称加密密钥（`SymmetricCryptoKey`）、派生主密钥及中间密码学缓冲区均实现 `zeroize::ZeroizeOnDrop`，在使用结束或离开作用域时以零字节覆写内存。锁定密码库时会立即清空并释放常驻内存中的所有已解密条目。
 5. **原生 FreeDesktop 密钥环生命周期**：Bearer Token（Access/Refresh Token）、API 密钥（Client Secret）以及会话凭据均安全隔离于系统密钥环（GNOME Keyring / KWallet / KeePassXC）中。**本地缓存文件纯粹作为零知识密文存储，绝无任何明文 Bearer Token 或主密码落盘**。在手动锁定（<kbd>Ctrl</kbd>+<kbd>L</kbd>）、系统锁屏事件（`hyprlock`/`swaylock`）或闲置超时触发时，立即销毁密钥环中的会话并清空常驻内存。
 6. **阅后即焚剪贴板（30 秒 TTL 自动清除）**：复制密码、TOTP、信用卡安全码或 SSH 私钥时，内容直接管道传输至 `wl-copy` 而不进入 Shell 历史。专用定时器会在 30 秒后自动清空 Wayland 剪贴板（可在设置中自定义时长）。
-7. **零外部运行时依赖**：100% 纯 Rust 编译二进制文件。运行期无需安装 Node.js、Python 或官方 `bw` CLI。
+7. **运行期无需 Node.js、Python 或 `bw` CLI**：引擎与覆盖层以单一 Rust 二进制交付。打包版本仍使用系统 `libsecret`（Secret Service 密钥环）与 `wl-clipboard`（`wl-copy`），并可选用 `libfido2` 提供 WebAuthn；不依赖 Electron、Node.js、Python 或官方 `bw` CLI 运行时。
 
 ---
 
@@ -467,7 +475,7 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 
 ### 阶段四：已完成（密码库条目新建与内嵌编辑）
 
-- [x] 覆盖层检查器内嵌编辑表单（`CipherEditor.qml`）与快速类型选择器（<kbd>Ctrl</kbd>+<kbd>N</kbd>，支持 Login 与 Secure Note）
+- [x] 覆盖层检查器内嵌编辑表单（`CipherEditor.qml`）与快速类型选择器（<kbd>Ctrl</kbd>+<kbd>N</kbd>，支持全部 5 类个人 Cipher：Login、Secure Note、Card、Identity、SSH Key）
 - [x] 基于用户主密钥的客户端密文载荷加密（AES-256-CBC / HMAC）
 - [x] Bitwarden REST API POST `/ciphers` 创建与 PUT `/ciphers/{id}` 更新接口对接及静默会话自动续期
 - [x] 创建与更新后本地零知识密文缓存与内存索引即时同步
@@ -475,19 +483,28 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 - [x] 零参数标准输入安全契约（`omawarden vault edit <target> --stdin --json`），杜绝进程参数明文泄露
 - [x] 条目就地编辑（账号密码、备注、多条动态 URI、自定义文本/隐藏/布尔字段、文件夹归属调整）
 - [x] 动态自定义字段支持（文本、隐藏、布尔字段及严格的反序列化安全校验）
-- [ ] Card 与 Identity 类型新建与编辑（计划后续迭代支持）
+- [x] 完整的 Card（6 字段）与 Identity（18 字段含 `address3`）新建与编辑，以及 SSH Key 元数据编辑（ADR 0036、Daemon Schema v3、Zero-Argv Rule 11）
 
-### 阶段五：进行中（密码库条目生命周期、回收站与删除管理）
+### 阶段五：已完成（密码库条目生命周期、回收站与删除管理）
 
 - [x] CLI 回收站（Trash）列表与检索（`omawarden vault list --trash`、`vault search --trash`）
 - [x] 回收站条目一键恢复（`omawarden vault restore <target>`）与缓存/索引即时更新
 - [x] 作用域隔离的永久彻底删除（`omawarden vault delete <target> --trash`）
-- [x] 覆盖层软删除与永久删除确认模态窗口（<kbd>Ctrl</kbd>+<kbd>D</kbd>）
-- [x] 快捷收藏切换（<kbd>Ctrl</kbd>+<kbd>B</kbd>、检查器星标按钮及动作面板）
-- [x] 混部版本守护进程能力协商与严格反序列化校验，防止扩展字段静默丢弃
-- [ ] 组织集合重新归属与协作条目修改
+- [x] 覆盖层软删除与永久删除确认模态窗口（<kbd>Ctrl</kbd>+<kbd>D</kbd>），全覆盖 5 类个人 Cipher
+- [x] 快捷收藏切换（<kbd>Ctrl</kbd>+<kbd>B</kbd>、检查器星标按钮及动作面板），全覆盖 5 类个人 Cipher
+- [x] 混部版本守护进程能力协商（Schema v2 / v3）与严格反序列化校验，防止扩展字段静默丢弃
 
-### 阶段六：远期规划（系统自动化与生物识别）
+### 阶段六：进行中（Bitwarden CLI 能力补齐与密码库管理）
+
+- [x] 文件夹（Folder）管理（CLI 与覆盖层支持列表、新建、重命名、删除）
+- [x] 附件（Attachment）上传与删除（`omawarden attachment upload|delete`）
+- [x] 面向脚本管道的单条目读取命令（`omawarden vault get <target> [--field ...]`），直接输出纯文本或 JSON
+- [x] Login TOTP 密钥与 URI 匹配规则编辑（CLI `vault edit` 与覆盖层内嵌编辑表单）
+- [x] 密码库导出与导入（加密 JSON、明文 JSON、CSV，`omawarden vault export|import`）
+- [x] 组织与集合写入：共享条目的新建/编辑/删除/恢复、共享与集合重新归属、权限感知控制（ADR 0038）
+- [ ] Bitwarden Send（`omawarden send`）阅后即焚加密文本/文件分享
+
+### 阶段七：远期规划（系统自动化与生物识别）
 
 - [ ] Wayland 自动填充 / 模拟按键输入（例如基于 `ydotool` / `wtype` 集成）
 - [x] 快速生物识别 / PAM / 指纹系统级解锁（ADR 0025）— 已在阶段 3.5 通过 polkit 落地
@@ -504,18 +521,15 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
    git checkout -b <type>/<short-description>
    # 类型前缀：feat/, fix/, chore/, refactor/, sec/
    ```
-2. **本地验证**：在提交前确保代码格式化、Lint 检查和测试全部通过：
+2. **本地验证**：在提交前确保 QML Lint、静态检查与 QML 测试套件全部通过：
    ```bash
-   cd omawarden
-   cargo fmt --check
-   cargo clippy --all-targets --all-features -- -D warnings
-   XDG_RUNTIME_DIR=/tmp cargo test
+   ./scripts/test-all.sh
    ```
-   *(可选)* 如果已安装 [`mise`](https://mise.jdx.dev/)，可直接使用 `mise run build` 或 `mise run dev-deploy-full` 进行本地联调与部署。
-3. **提交信息规范**：编写符合 Conventional Commits 规范的 Commit（如 `feat(daemon): ...`、`fix(ui): ...`）。
+   *(可选)* 如果已安装 [`mise`](https://mise.jdx.dev/)，可直接使用 `mise run test` 或 `mise run dev-deploy-plugin` 进行本地联调与部署。
+3. **提交信息规范**：编写符合 Conventional Commits 规范的 Commit（如 `feat(ui): ...`、`fix(overlay): ...`）。
 4. **向 `develop` 提交 PR**：创建 Pull Request 并指定基准分支（base branch）为 `develop`。
 
-完整开发与贡献细节请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
+引擎与 CLI 的改动请提交到 [`omawarden/omawarden`](https://github.com/omawarden/omawarden)。完整开发与贡献细节请参阅 `omawarden/home` 中统一的 [CONTRIBUTING.md](https://github.com/omawarden/home/blob/main/CONTRIBUTING.md)。
 
 ---
 

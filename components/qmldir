@@ -3,9 +3,12 @@ ActionPaletteModal 1.0 ActionPaletteModal.qml
 AuthView 1.0 AuthView.qml
 CategoryTabBar 1.0 CategoryTabBar.qml
 CipherEditor 1.0 CipherEditor.qml
+CollectionAssignModal 1.0 CollectionAssignModal.qml
+DeleteAttachmentModal 1.0 DeleteAttachmentModal.qml
 DeleteCipherModal 1.0 DeleteCipherModal.qml
 DependencyCheckView 1.0 DependencyCheckView.qml
 EmptyInspector 1.0 EmptyInspector.qml
+FolderManagerModal 1.0 FolderManagerModal.qml
 FooterBar 1.0 FooterBar.qml
 GhostIconButton 1.0 GhostIconButton.qml
 ItemInspector 1.0 ItemInspector.qml
@@ -15,6 +18,7 @@ ReleaseNotesModal 1.0 ReleaseNotesModal.qml
 ScopeDropdown 1.0 ScopeDropdown.qml
 SearchHeader 1.0 SearchHeader.qml
 SettingsModal 1.0 SettingsModal.qml
+ShareCipherModal 1.0 ShareCipherModal.qml
 SshApprovalModal 1.0 SshApprovalModal.qml
 SshKeyModal 1.0 SshKeyModal.qml
 ToastAlert 1.0 ToastAlert.qml

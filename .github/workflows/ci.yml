@@ -5,16 +5,9 @@ on:
     branches:
       - main
       - develop
-      - feat/*
-      - fix/*
-      - sec/*
-      - chore/*
-      - ci/*
-      - refactor/*
     paths:
       - "*.qml"
       - "components/**"
-      - "omawarden/**"
       - "scripts/**"
       - "tests/**"
       - ".github/workflows/ci.yml"
@@ -25,46 +18,15 @@ on:
     paths:
       - "*.qml"
       - "components/**"
-      - "omawarden/**"
       - "scripts/**"
       - "tests/**"
       - ".github/workflows/ci.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  backend:
-    name: Backend Test & Lint
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: omawarden
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsecret-tools
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: omawarden -> target
-
-      - name: Check code formatting
-        run: cargo fmt --check
-
-      - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Run test suite
-        run: cargo test --all-targets
-
   frontend:
     name: Frontend Lint & Workflow Checks
     runs-on: ubuntu-latest
@@ -99,5 +61,8 @@ jobs:
       - name: Run QML lint, test suites and static color gate
         run: ./scripts/test-qml.sh
 
-      - name: Run workflow action pinning check
-        run: python3 tests/test_workflow_action_pinning.py
+      - name: Run workflow action pinning & runner contract checks
+        run: |
+          python3 tests/test_workflow_action_pinning.py
+          python3 tests/test_runner_scripts.py
+          python3 tests/test_release_pr_fallback.py

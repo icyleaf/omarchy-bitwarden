@@ -121,7 +121,10 @@ Item {
     check(editorLoginPayload.password === "  p@ss word  ", "editor password whitespace is preserved verbatim")
     check(editorLoginPayload.notes === "line1\nline2", "editor login notes are serialized")
     check(editorLoginPayload.uris.length === 2, "editor blank URI rows are filtered out")
-    check(editorLoginPayload.uris[0] === "https://example.com" && editorLoginPayload.uris[1] === "https://second.example",
+    check(editorLoginPayload.uris[0].uri === "https://example.com"
+          && editorLoginPayload.uris[0].match === null
+          && editorLoginPayload.uris[1].uri === "https://second.example"
+          && editorLoginPayload.uris[1].match === null,
           "editor non-blank URIs keep their order")
     check(editorLoginPayload.fields.length === 3, "editor serializes all custom fields")
     check(editorLoginPayload.fields[0].type === 0 && editorLoginPayload.fields[0].name === "recovery" &&
@@ -491,8 +494,11 @@ Item {
     editor.resetForm()
     editor.setUri(0, "https://gitlab.com")
     var uriDiff = editor.buildEditPayload("GitHub")
-    check(uriDiff.uris.length === 2 && uriDiff.uris[0] === "https://gitlab.com" &&
-          uriDiff.uris[1] === "https://gist.github.com", "edited URIs are sent in order")
+    check(uriDiff.uris.length === 2
+          && uriDiff.uris[0].uri === "https://gitlab.com"
+          && uriDiff.uris[0].match === null
+          && uriDiff.uris[1].uri === "https://gist.github.com"
+          && uriDiff.uris[1].match === null, "edited URIs are sent in order")
 
     editor.resetForm()
     editor.addUri()
@@ -755,15 +761,223 @@ Item {
 
     var ctrlECount = src.split('sequence: "Ctrl+E"').length - 1
     check(ctrlECount === 1, "Ctrl+E is declared exactly once")
-    check(src.indexOf('if (item.type_name === "ssh_key") root.openSshKeyModal("export", item)') !== -1,
-          "Ctrl+E keeps SSH export for SSH keys")
-    check(src.indexOf("else root.openCipherEditModal(item)") !== -1,
-          "Ctrl+E opens the edit modal for Login and Secure Note")
-    check(src.indexOf("else root.openCipherEditModal(root.selectedItem)") !== -1,
-          "the key handler also routes Ctrl+E to the edit modal")
+    check(src.indexOf('if (item.type_name === "ssh_key") root.openSshKeyModal("export", item)') === -1,
+          "Ctrl+E no longer branches to SSH export")
+    check(src.indexOf("if (root.selectedItem) root.openCipherEditModal(root.selectedItem)") !== -1,
+          "Ctrl+E uniformly opens the edit modal for editable ciphers")
+    check(src.indexOf("onEditItemRequested:") !== -1,
+          "SearchHeader Ctrl+E routes to editItemRequested")
+    check(src.indexOf('if (cipherType === "ssh_key") {\n      root.showTypePicker = false\n      root.openSshKeyModal("create", null)') !== -1,
+          "TypePicker SSH Key selection routes to SshKeyModal")
+
+    // SSH Key metadata-only edit in CipherEditor
+    editor.active = false
+    editor.mode = "edit"
+    editor.cipherType = "ssh_key"
+    editor.originalItem = {
+      id: "ssh-1",
+      type_name: "ssh_key",
+      name: "Prod Key",
+      folder_id: "f1",
+      notes: "CI deploy key",
+      fields: [{ name: "Env", value: "prod", type: 0 }]
+    }
+    editor.active = true
+    check(editor.isSshKey === true, "CipherEditor recognizes ssh_key edit mode")
+    check(editor.isLogin === false, "ssh_key edit mode hides login-only fields")
+    editor.cipherName = "Prod Key Renamed"
+    editor.notes = "Updated deploy notes"
+    var sshPayloadBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === sshPayloadBefore + 1, "ssh_key edit submits minimal metadata diff")
+    var sshDiff = testRunner.editorSubmitted
+    check(sshDiff && sshDiff.name === "Prod Key Renamed", "ssh_key diff includes updated name")
+    check(sshDiff && sshDiff.notes === "Updated deploy notes", "ssh_key diff includes updated notes")
+    check(sshDiff && sshDiff.username === undefined && sshDiff.password === undefined && sshDiff.uris === undefined,
+          "ssh_key diff never emits login-only keys")
+    editor.active = false
+    editor.mode = "create"
+    editor.cipherType = "login"
+    editor.originalItem = null
+
+    // Card create mode: BIN auto-suggest, 4-digit year validation, no hard Luhn block
+    editor.active = false
+    editor.mode = "create"
+    editor.cipherType = "card"
+    editor.originalItem = null
+    editor.active = true
+    check(editor.isCard === true, "CipherEditor recognizes card create mode")
+    check(editor.title === "New Card", "card create mode sets title to New Card")
+    editor.cipherName = "Travel Visa"
+    editor.cardholderName = "Jane Doe"
+    editor.cardNumber = "4111111111111112" // intentionally non-Luhn to verify no hard Luhn block
+    check(editor.cardBrand === "Visa", "BIN auto-suggest populates Visa when brand is unset")
+    editor.cardBrand = "Mastercard"
+    editor.cardNumber = "4111111111111119"
+    check(editor.cardBrand === "Mastercard", "BIN auto-suggest never overrides a manually chosen brand")
+    editor.cardBrand = "Visa"
+    editor.cardExpMonth = "08"
+    editor.cardExpYear = "29"
+    var cardCreateBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === cardCreateBefore, "2-digit expiration year is rejected")
+    check(editor.errorMessage.indexOf("4-digit") !== -1, "year validation explains 4-digit requirement")
+    editor.cardExpYear = "2029"
+    editor.cardCode = "123"
+    editor.submit()
+    check(testRunner.editorSubmitCount === cardCreateBefore + 1, "valid card create submits payload")
+    var cardCreatePayload = testRunner.editorSubmitted
+    check(cardCreatePayload && cardCreatePayload.cipher_type === "card", "card create emits cipher_type card")
+    check(cardCreatePayload && cardCreatePayload.card && cardCreatePayload.card.brand === "Visa", "card create includes brand")
+    check(cardCreatePayload && cardCreatePayload.card.number === "4111111111111119", "card create accepts non-Luhn number")
+    check(cardCreatePayload && cardCreatePayload.card.expMonth === "08" && cardCreatePayload.card.expYear === "2029",
+          "card create includes expiration month and year")
+    check(cardCreatePayload && cardCreatePayload.card.code === "123", "card create includes security code")
+
+    // Card edit mode: minimal dirty diff emits only modified card sub-fields
+    editor.active = false
+    editor.mode = "edit"
+    editor.cipherType = "card"
+    editor.originalItem = {
+      id: "card-1",
+      type_name: "card",
+      name: "Travel Visa",
+      folder_id: "f1",
+      notes: "Primary card",
+      card: {
+        cardholderName: "Jane Doe",
+        brand: "Visa",
+        number: "4111111111111111",
+        expMonth: "08",
+        expYear: "2029",
+        code: "123"
+      },
+      fields: []
+    }
+    editor.active = true
+    check(editor.isDirty === false, "pristine card edit is not dirty")
+    editor.cardExpMonth = "12"
+    editor.cardCode = ""
+    check(editor.isDirty === true, "modifying card sub-fields marks editor dirty")
+    var cardEditBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === cardEditBefore + 1, "card edit submits minimal diff")
+    var cardEditDiff = testRunner.editorSubmitted
+    check(cardEditDiff && cardEditDiff.name === undefined, "unchanged name is omitted from card diff")
+    check(cardEditDiff && cardEditDiff.card && cardEditDiff.card.expMonth === "12", "modified expMonth is emitted")
+    check(cardEditDiff && cardEditDiff.card.code === "", "cleared code emits empty string")
+    check(cardEditDiff && cardEditDiff.card.number === undefined && cardEditDiff.card.brand === undefined,
+          "untouched card sub-fields are omitted from minimal diff")
+
+    // Regression: opening an existing Card with empty brand and Visa BIN must NOT mutate brand or mark dirty
+    editor.active = false
+    editor.mode = "edit"
+    editor.cipherType = "card"
+    editor.originalItem = {
+      id: "card-2",
+      type_name: "card",
+      name: "Unbranded Visa",
+      folder_id: "",
+      notes: "",
+      card: {
+        cardholderName: "Jane Doe",
+        brand: "",
+        number: "4111111111111111",
+        expMonth: "08",
+        expYear: "2029",
+        code: ""
+      },
+      fields: []
+    }
+    editor.active = true
+    check(editor.cardBrand === "", "prefilling an unbranded Card does not auto-mutate cardBrand")
+    check(editor.isDirty === false, "prefilling an unbranded Card keeps the form pristine")
+    // Regression: manually clearing brand prevents subsequent BIN auto-suggest overwrite
+    editor.cardBrandManual = true
+    editor.cardBrand = ""
+    editor.cardNumber = "4111111111111112"
+    check(editor.cardBrand === "", "manually cleared brand is not overwritten by BIN auto-suggest")
+
+    // Identity create mode: all 18 fields including address3
+    editor.active = false
+    editor.mode = "create"
+    editor.cipherType = "identity"
+    editor.originalItem = null
+    editor.active = true
+    check(editor.isIdentity === true, "CipherEditor recognizes identity create mode")
+    check(editor.title === "New Identity", "identity create mode sets title to New Identity")
+    editor.cipherName = "Work Identity"
+    editor.idTitle = "Dr"
+    editor.idFirstName = "Ada"
+    editor.idMiddleName = "Augusta"
+    editor.idLastName = "Lovelace"
+    editor.idUsername = "ada"
+    editor.idCompany = "Analytical Engines"
+    editor.idSsn = "123-45-6789"
+    editor.idPassportNumber = "P998877"
+    editor.idLicenseNumber = "DL-42"
+    editor.idEmail = "ada@example.com"
+    editor.idPhone = "+44 20 7946 0958"
+    editor.idAddress1 = "12 St James Sq"
+    editor.idAddress2 = "Floor 2"
+    editor.idAddress3 = "Suite B"
+    editor.idCity = "London"
+    editor.idState = "Greater London"
+    editor.idPostalCode = "SW1Y 4LB"
+    editor.idCountry = "UK"
+    var idCreateBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === idCreateBefore + 1, "identity create submits payload")
+    var idCreatePayload = testRunner.editorSubmitted
+    check(idCreatePayload && idCreatePayload.cipher_type === "identity", "identity create emits cipher_type identity")
+    check(idCreatePayload && idCreatePayload.identity && idCreatePayload.identity.title === "Dr", "identity create includes title")
+    check(idCreatePayload && idCreatePayload.identity.address3 === "Suite B", "identity create includes address3")
+    check(idCreatePayload && idCreatePayload.identity.ssn === "123-45-6789", "identity create includes ssn")
+    check(idCreatePayload && idCreatePayload.identity.licenseNumber === "DL-42", "identity create includes licenseNumber")
+
+    // Identity edit mode: minimal dirty diff emits only modified identity sub-fields
+    editor.active = false
+    editor.mode = "edit"
+    editor.cipherType = "identity"
+    editor.originalItem = {
+      id: "id-1",
+      type_name: "identity",
+      name: "Work Identity",
+      folder_id: "f1",
+      notes: "Notes",
+      identity: {
+        title: "Dr",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        address1: "12 St James Sq",
+        address3: "Suite B",
+        city: "London",
+        ssn: "123-45-6789"
+      },
+      fields: []
+    }
+    editor.active = true
+    check(editor.isDirty === false, "pristine identity edit is not dirty")
+    editor.idCity = "Oxford"
+    editor.idAddress3 = ""
+    check(editor.isDirty === true, "modifying identity sub-fields marks editor dirty")
+    var idEditBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === idEditBefore + 1, "identity edit submits minimal diff")
+    var idEditDiff = testRunner.editorSubmitted
+    check(idEditDiff && idEditDiff.name === undefined, "unchanged name is omitted from identity diff")
+    check(idEditDiff && idEditDiff.identity && idEditDiff.identity.city === "Oxford", "modified city is emitted")
+    check(idEditDiff && idEditDiff.identity.address3 === "", "cleared address3 emits empty string")
+    check(idEditDiff && idEditDiff.identity.firstName === undefined && idEditDiff.identity.ssn === undefined,
+          "untouched identity sub-fields are omitted from minimal diff")
+
+    editor.active = false
+    editor.mode = "create"
+    editor.cipherType = "login"
+    editor.originalItem = null
 
     var editSuccessIdx = src.indexOf("function handleCipherEditSuccess(data)")
-    var editSuccessWindow = editSuccessIdx >= 0 ? src.substring(editSuccessIdx, editSuccessIdx + 900) : ""
+    var editSuccessWindow = editSuccessIdx >= 0 ? src.substring(editSuccessIdx, editSuccessIdx + 1100) : ""
     check(editSuccessWindow.indexOf('data.outcome === "saved_needs_sync"') !== -1,
           "edit success handles saved_needs_sync")
     check(editSuccessWindow.indexOf("root.syncVault(true, true)") !== -1,
@@ -783,8 +997,8 @@ Item {
           "ItemInspector declares editRequested")
     check(inspectorSrc.indexOf("inspectorRoot.editRequested(inspectorRoot.item)") !== -1,
           "Inspector Edit button emits editRequested")
-    check(inspectorSrc.indexOf('inspectorRoot.item.type_name === "login" || inspectorRoot.item.type_name === "note"') !== -1,
-          "Inspector only offers Edit for Login and Secure Note")
+    check(inspectorSrc.indexOf('CipherMutation.isEditableType(inspectorRoot.item)') !== -1,
+          "Inspector offers Edit for editable cipher types via CipherMutation.isEditableType")
 
     // CipherEditor component instantiation
     check(src.indexOf("id: cipherEditorComponent") !== -1, "Overlay instantiates the CipherEditor")
@@ -880,6 +1094,160 @@ Item {
     var focusGuardWindow = focusGuardIdx >= 0 ? src.substring(focusGuardIdx, focusGuardIdx + 200) : ""
     check(focusGuardWindow.indexOf("root.showCipherFormModal") === -1,
           "hasActiveModal no longer includes the retired CipherFormModal")
+
+    // ------------------------------------------------------------------
+    // 18. Login TOTP seed & per-URI match rule editing (#423)
+    // ------------------------------------------------------------------
+    // 18a. Create mode: TOTP validation + verbatim payload + URI match rules
+    editor.active = false
+    editor.mode = "create"
+    editor.cipherType = "login"
+    editor.originalItem = null
+    editor.active = true
+    editor.cipherName = "TOTP & Match Login"
+    editor.username = "alice"
+    editor.password = "s3cr3t"
+    editor.totp = "not-valid-base32!!!"
+    var totpInvalidBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === totpInvalidBefore, "invalid Base32 TOTP seed blocks create submit")
+    check(editor.errorMessage.length > 0, "invalid TOTP seed surfaces errorMessage")
+
+    editor.totp = "otpauth://totp/Acme:alice?issuer=Acme"
+    editor.submit()
+    check(testRunner.editorSubmitCount === totpInvalidBefore, "otpauth URI missing secret blocks create submit")
+
+    editor.totp = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&issuer=%ZZ"
+    editor.submit()
+    check(testRunner.editorSubmitCount === totpInvalidBefore, "malformed percent-encoding in otpauth URI blocks submit without throwing")
+
+    editor.totp = "JBSWY3DP="
+    editor.submit()
+    check(testRunner.editorSubmitCount === totpInvalidBefore, "invalid Base32 padding blocks create submit")
+
+    var validOtpauth = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP&issuer=Acme&digits=8&period=60&algorithm=SHA256"
+    editor.totp = validOtpauth
+    editor.setUri(0, "https://app.example.com/login")
+    editor.setUriMatch(0, 3) // Exact
+    editor.addUri()
+    editor.setUri(1, "https://example.com")
+    editor.setUriMatch(1, null) // Default
+    editor.submit()
+    check(testRunner.editorSubmitCount === totpInvalidBefore + 1, "valid TOTP + URI match create submits")
+    var totpCreatePayload = testRunner.editorSubmitted
+    check(totpCreatePayload && totpCreatePayload.totp === validOtpauth, "create payload preserves TOTP URI verbatim")
+    check(totpCreatePayload && totpCreatePayload.uris && totpCreatePayload.uris.length === 2, "create payload includes both URIs")
+    check(totpCreatePayload && totpCreatePayload.uris[0].uri === "https://app.example.com/login"
+          && totpCreatePayload.uris[0].match === 3, "first URI carries Exact (3) match rule")
+    check(totpCreatePayload && totpCreatePayload.uris[1].uri === "https://example.com"
+          && totpCreatePayload.uris[1].match === null, "second URI carries Default (null) match rule")
+
+    // Closing scrubs TOTP draft and reveal state
+    editor.totpRevealed = true
+    editor.active = false
+    check(editor.totp === "" && editor.totpRevealed === false, "closing CipherEditor scrubs TOTP seed and reveal state")
+
+    // 18b. Edit mode: minimal dirty-diff for TOTP and per-URI match rules
+    editor.mode = "edit"
+    editor.cipherType = "login"
+    editor.originalItem = {
+      id: "login-totp-match-1",
+      type_name: "login",
+      name: "TOTP & Match Login",
+      folder_id: "",
+      notes: "",
+      login: {
+        username: "alice",
+        password: "s3cr3t",
+        totp: "JBSWY3DPEHPK3PXP",
+        uris: [
+          { uri: "https://app.example.com/login", match: 3 },
+          { uri: "https://example.com", match: null }
+        ]
+      },
+      fields: []
+    }
+    editor.active = true
+    check(editor.totp === "JBSWY3DPEHPK3PXP", "edit mode pre-populates TOTP seed")
+    check(editor.isDirty === false, "pristine login with TOTP and match rules is not dirty")
+
+    // Changing only a URI match rule marks dirty and emits uris diff without touching totp
+    editor.setUriMatch(0, 1) // Host
+    check(editor.isDirty === true, "changing only URI match rule marks editor dirty")
+    var matchOnlyBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === matchOnlyBefore + 1, "match-only edit submits")
+    var matchOnlyDiff = testRunner.editorSubmitted
+    check(matchOnlyDiff && matchOnlyDiff.totp === undefined, "unchanged TOTP is omitted from match-only diff")
+    check(matchOnlyDiff && matchOnlyDiff.uris && matchOnlyDiff.uris.length === 2
+          && matchOnlyDiff.uris[0].match === 1 && matchOnlyDiff.uris[1].match === null,
+          "match-only diff emits updated URI match rules")
+
+    // Reverting match rule back to original 3 clears dirty state
+    editor.setUriMatch(0, 3)
+    check(editor.isDirty === false, "reverting match rule back to original clears dirty state")
+
+    // Clearing TOTP (including whitespace-only) emits empty string in diff and omits unchanged uris
+    editor.totp = "   "
+    check(editor.isDirty === true, "clearing TOTP marks editor dirty")
+    var clearTotpBefore = testRunner.editorSubmitCount
+    editor.submit()
+    check(testRunner.editorSubmitCount === clearTotpBefore + 1, "clearing TOTP submits")
+    var clearTotpDiff = testRunner.editorSubmitted
+    check(clearTotpDiff && clearTotpDiff.totp === "", "clearing TOTP emits empty string to clear on daemon")
+    check(clearTotpDiff && clearTotpDiff.uris === undefined, "unchanged URIs are omitted when only TOTP changes")
+
+    editor.active = false
+
+    // ==================================================================
+    // Organization Ownership Selector & Writable Collection Checklist (#453)
+    // ==================================================================
+    editor.mode = "create"
+    editor.originalItem = null
+    editor.cipherType = "login"
+    editor.organizations = [
+      { id: "org-1", name: "Acme Corp" },
+      { id: "org-ro", name: "ReadOnly Org" }
+    ]
+    editor.collections = [
+      { id: "col-w", organization_id: "org-1", name: "Engineering", read_only: false, hide_passwords: false, manage: false },
+      { id: "col-m", organization_id: "org-1", name: "Admins", read_only: true, hide_passwords: false, manage: true },
+      { id: "col-ro", organization_id: "org-1", name: "ReadOnly Col", read_only: true, hide_passwords: true, manage: false },
+      { id: "col-ro-org", organization_id: "org-ro", name: "Archive", read_only: true, hide_passwords: true, manage: false }
+    ]
+    editor.resetForm()
+    var wOrgs = editor.writableOrganizations()
+    check(wOrgs.length === 1 && wOrgs[0].id === "org-1", "only Organizations with >= 1 writable Collection appear in ownership selector")
+    check(editor.organizationId === "", "create mode defaults to Personal ownership")
+    check(editor.canSubmit === true, "Personal create mode allows submit without collections")
+
+    editor.cipherName = "Shared DB"
+    editor.selectOrganization("org-1")
+    check(editor.organizationId === "org-1", "selectOrganization updates organizationId")
+    check(editor.writableCollectionsForSelectedOrg().length === 2, "writableCollectionsForSelectedOrg lists !read_only || manage collections")
+    check(editor.canSubmit === false, "submit is disabled when Organization selected with 0 collections")
+    check(editor.buildPayload() === null, "buildPayload fails closed when 0 collections selected for Organization")
+    check(editor.errorMessage.toLowerCase().indexOf("collection") !== -1, "missing collection error explains requirement")
+
+    editor.toggleCollection("col-ro")
+    check(editor.selectedCollectionIds.length === 0, "toggling a non-writable collection is ignored")
+
+    editor.toggleCollection("col-w")
+    check(editor.canSubmit === true, "submit enabled once >= 1 writable collection is checked")
+    editor.toggleCollection("col-m")
+    var orgPayload = editor.buildPayload()
+    check(orgPayload !== null, "buildPayload succeeds with writable collections")
+    check(orgPayload.organization_id === "org-1", "org create payload includes organization_id")
+    check(orgPayload.collection_ids && orgPayload.collection_ids.length === 2
+          && orgPayload.collection_ids.indexOf("col-w") !== -1
+          && orgPayload.collection_ids.indexOf("col-m") !== -1,
+          "org create payload includes all selected writable collection_ids")
+
+    editor.selectOrganization("")
+    check(editor.organizationId === "" && editor.selectedCollectionIds.length === 0, "switching back to Personal clears org and collections")
+    var personalPayload = editor.buildPayload()
+    check(personalPayload && personalPayload.organization_id === undefined && personalPayload.collection_ids === undefined,
+          "Personal payload omits organization_id and collection_ids")
 
     console.log("CipherEditor Tests Completed: " + (failures === 0 ? "ALL PASSED" : failures + " FAILURES"))
     Qt.exit(failures === 0 ? 0 : 1)
