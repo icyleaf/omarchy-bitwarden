@@ -57,6 +57,10 @@ class RunnerFixture:
             self.tests_dir / "test_workflow_action_pinning.py",
             "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
         )
+        write_executable(
+            self.tests_dir / "test_release_pr_fallback.py",
+            "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n",
+        )
         # Prevent recursive self-invocation inside the fixture repo copy
         write_executable(
             self.tests_dir / "test_runner_scripts.py",

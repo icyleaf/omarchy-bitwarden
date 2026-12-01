@@ -65,6 +65,7 @@ done
 echo "=== Running Python Workflow Tests ==="
 python3 "${ROOT_DIR}/tests/test_workflow_action_pinning.py"
 python3 "${ROOT_DIR}/tests/test_runner_scripts.py"
+python3 "${ROOT_DIR}/tests/test_release_pr_fallback.py"
 
 echo "=== Running QML Lint, Gate & Test Suites ==="
 "${ROOT_DIR}/scripts/test-qml.sh" ${QML_ARGS[@]+"${QML_ARGS[@]}"}
