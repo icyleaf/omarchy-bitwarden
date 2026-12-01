@@ -8,14 +8,12 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/test-all.sh [OPTIONS]
 
-Run the complete Omarchy Bitwarden test suite:
-  1. Cargo format check (`cargo fmt --check`)
-  2. Cargo clippy (`cargo clippy --all-targets --all-features -- -D warnings`)
-  3. Parallel Omawarden test suite (`cargo test --all-targets`) under a bounded
-     timeout guardrail (`CARGO_TEST_TIMEOUT`, default: 300s)
-  4. Python workflow & runner contract tests
-  5. QML static gates, `qmllint`, and standalone Overlay QML test suites
+Run the complete Omarchy Bitwarden plugin test suite:
+  1. Python workflow & runner contract tests
+  2. QML static gates, `qmllint`, and standalone Overlay QML test suites
      (headless `QT_QPA_PLATFORM=offscreen` by default)
+
+Engine and CLI tests live in the `omawarden/omawarden` repository.
 
 Options:
   -w, --workspace <WS>   Forward `--workspace <WS>` to `./scripts/test-qml.sh`
@@ -25,9 +23,6 @@ Options:
   -h, --help             Show this help message and exit.
 
 Environment Variables:
-  CARGO_TEST_TIMEOUT=<DUR>
-                         Timeout guardrail for the parallel `cargo test` run
-                         (default: 300s).
   QML_HYPRLAND_WORKSPACE=<WS>
                          Default Hyprland workspace forwarded to `./scripts/test-qml.sh`
                          when `--workspace` is not passed on the command line.
@@ -66,51 +61,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-echo "=== Running Cargo Format Check ==="
-(cd "${ROOT_DIR}/omawarden" && cargo fmt --check)
-
-echo "=== Running Cargo Clippy ==="
-(cd "${ROOT_DIR}/omawarden" && cargo clippy --all-targets --all-features -- -D warnings)
-
-echo "=== Running Cargo Test Suite ==="
-CARGO_TEST_TIMEOUT="${CARGO_TEST_TIMEOUT:-300s}"
-TMP_TEST_ROOT="$(mktemp -d)"
-TMP_RUNTIME_DIR="${TMP_TEST_ROOT}/runtime"
-TMP_CONFIG_DIR="${TMP_TEST_ROOT}/config"
-TMP_DATA_DIR="${TMP_TEST_ROOT}/data"
-mkdir -m 0700 -p "${TMP_RUNTIME_DIR}" "${TMP_CONFIG_DIR}" "${TMP_DATA_DIR}"
-trap 'rm -rf "${TMP_TEST_ROOT}"' EXIT
-
-cargo_status=0
-if command -v timeout >/dev/null 2>&1; then
-  (
-    cd "${ROOT_DIR}/omawarden" && \
-    env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
-      -u OMAWARDEN_CONFIG_DIR -u OMAWARDEN_DATA_DIR \
-      XDG_RUNTIME_DIR="${TMP_RUNTIME_DIR}" \
-      XDG_CONFIG_HOME="${TMP_CONFIG_DIR}" \
-      XDG_DATA_HOME="${TMP_DATA_DIR}" \
-      timeout --kill-after=10s "${CARGO_TEST_TIMEOUT}" cargo test --all-targets
-  ) || cargo_status=$?
-else
-  (
-    cd "${ROOT_DIR}/omawarden" && \
-    env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY \
-      -u OMAWARDEN_CONFIG_DIR -u OMAWARDEN_DATA_DIR \
-      XDG_RUNTIME_DIR="${TMP_RUNTIME_DIR}" \
-      XDG_CONFIG_HOME="${TMP_CONFIG_DIR}" \
-      XDG_DATA_HOME="${TMP_DATA_DIR}" \
-      cargo test --all-targets
-  ) || cargo_status=$?
-fi
-
-if [[ "${cargo_status}" -eq 124 || "${cargo_status}" -eq 137 ]]; then
-  echo "ERROR: Omawarden cargo test suite timed out after ${CARGO_TEST_TIMEOUT} (possible parallel hang or environment-lock deadlock)." >&2
-  exit "${cargo_status}"
-elif [[ "${cargo_status}" -ne 0 ]]; then
-  exit "${cargo_status}"
-fi
 
 echo "=== Running Python Workflow Tests ==="
 python3 "${ROOT_DIR}/tests/test_workflow_action_pinning.py"

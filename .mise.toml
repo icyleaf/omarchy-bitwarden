@@ -1,17 +1,5 @@
-[tools]
-rust = "1.99.1"
-
-[tasks.build]
-description = "Build the CLI"
-run = "cd omawarden && cargo build"
-
-[tasks.build-release]
-description = "Build the CLI in release mode"
-run = "cd omawarden && cargo build --release && mkdir -p ../bin && cp -f target/release/omawarden ../bin/omawarden"
-
-[tasks.dev-cli]
-description = "Run the CLI in development mode"
-run = "cd omawarden && cargo run --"
+# Tasks for the Omarchy Bitwarden Overlay. The engine and CLI live in
+# `omawarden/omawarden`; this repository owns only the plugin.
 
 [tasks.dev-update-omarchy-plugin]
 description = "Update the Omarchy plugin in development mode"
@@ -27,191 +15,63 @@ git reset --hard "origin/$BRANCH"
 description = "Restart the Omarchy plugin in development mode"
 run = "omarchy-restart-shell"
 
-[tasks.dev-deploy-full]
-description = "Build, package and deploy the CLI and plugin in development mode"
-depends = ["dev-update-omarchy-plugin"]
-depends_post = ["dev-restart-omarchy"]
-run = "./scripts/package-dev.sh --install"
-
-[tasks.dev-deploy-cli]
-description = "Build, package and deploy the CLI in development mode"
-run = "./scripts/package-dev.sh --install"
-
 [tasks.dev-deploy-plugin]
-description = "Build, package and deploy the plugin in development mode"
+description = "Deploy the plugin in development mode"
 depends = ["dev-update-omarchy-plugin"]
 depends_post = ["dev-restart-omarchy"]
 run = "echo Deploying omarchy-bitwarden plugin in development mode"
 
-[tasks.pkg-dev]
-description = "Build and package omawarden as a local Arch Linux package (omawarden-bin)"
-run = "./scripts/package-dev.sh $@"
-
-[tasks.pkg-git]
-description = "Build and package omawarden from Git develop branch as an Arch Linux package (omawarden-git)"
-run = "./scripts/package-git.sh $@"
+[tasks.test]
+description = "Run the plugin test suite"
+run = "./scripts/test-all.sh"
 
 [tasks.version]
-description = "Show the latest version of the project"
+description = "Show the latest plugin version"
 run = """
-printf "Latest omawarden tag: "
-git tag --sort=-creatordate | grep omawarden | head -n 1
-
-printf "Latest omarchy plugin tag: "
+printf "Latest omarchy-bitwarden tag: "
 git tag --sort=-creatordate | grep omarchy-bitwarden | head -n 1
 """
 
 [tasks.unreleased-changelog]
-description = "Show the unreleased changelog"
+description = "Show the unreleased plugin changelog"
 run = """
 export RUST_LOG=off
-echo '## Unreleased omawarden changelog:'
-git cliff --tag-pattern "^omawarden-v?[0-9].*" --include-path "omawarden/**" --unreleased
-
-echo '## Unreleased omarchy plugin changelog:'
-git cliff --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --exclude-path "omawarden/**" --unreleased
+git cliff --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --unreleased
 """
 
 [tasks.bump]
-description = "Bump component versions and create a bump commit"
+description = "Bump the plugin version and create a bump commit"
 usage = '''
-arg "<target>" help="Target component (cli, plugin, all)" {
-  choices "cli" "plugin" "all"
-}
-arg "<version>" help="Version for target or cli_version when all"
-arg "[plugin_version]" help="Plugin version when using all"
+arg "<version>" help="Plugin version, e.g. 0.15.1"
 '''
 run = '''
-TARGET="${usage_target}"
-V1="${usage_version}"
-V2="${usage_plugin_version:-}"
+VER="${usage_version}"
 
-if [[ "$V1" == *"-dev"* || "$V1" == *".dev"* || "${V2:-}" == *"-dev"* || "${V2:-}" == *".dev"* ]]; then
+if [[ "$VER" == *"-dev"* || "$VER" == *".dev"* ]]; then
   echo "Error: 'mise run bump' is for formal releases. For development pre-release bumps, use: mise run bump-dev"
   exit 1
 fi
 
-BUMP_CLI=false
-BUMP_PLUGIN=false
-CLI_VER=""
-PLUGIN_VER=""
-
-case "$TARGET" in
-  cli)
-    BUMP_CLI=true
-    CLI_VER="$V1"
-    ;;
-  plugin)
-    BUMP_PLUGIN=true
-    PLUGIN_VER="$V1"
-    ;;
-  all)
-    if [ -z "$V2" ]; then
-      echo "Error: Both cli and plugin versions required for 'all'. Example: mise run bump all 0.5.2 0.7.2"
-      exit 1
-    fi
-    BUMP_CLI=true
-    CLI_VER="$V1"
-    BUMP_PLUGIN=true
-    PLUGIN_VER="$V2"
-    ;;
-esac
-
-COMMIT_MSG="bump:"
-
-if [ "$BUMP_CLI" = true ]; then
-  echo "Bumping omawarden to $CLI_VER..."
-  sed -i -E "s/^version = .*/version = \"$CLI_VER\"/" omawarden/Cargo.toml
-  (cd omawarden && cargo check --quiet)
-  git add omawarden/Cargo.toml omawarden/Cargo.lock
-  COMMIT_MSG="$COMMIT_MSG omawarden $CLI_VER"
-fi
-
-if [ "$BUMP_PLUGIN" = true ]; then
-  echo "Bumping omarchy-bitwarden plugin to $PLUGIN_VER..."
-  sed -i -E "s/\"version\": .*/\"version\": \"$PLUGIN_VER\",/" manifest.json
-  git add manifest.json
-  if [ "$BUMP_CLI" = true ]; then
-    COMMIT_MSG="$COMMIT_MSG, omarchy-bitwarden $PLUGIN_VER"
-  else
-    COMMIT_MSG="$COMMIT_MSG omarchy-bitwarden $PLUGIN_VER"
-  fi
-fi
-
-git commit -m "$COMMIT_MSG"
-echo "Successfully created commit: $COMMIT_MSG"
+sed -i -E "s/\"version\": .*/\"version\": \"$VER\",/" manifest.json
+git add manifest.json
+git commit -m "bump: omarchy-bitwarden $VER"
+echo "Successfully created commit: bump: omarchy-bitwarden $VER"
 '''
 
 [tasks.bump-dev]
-description = "Bump component versions to pre-release dev versions and create a bump(dev) commit"
+description = "Bump the plugin version to a pre-release dev version and create a bump(dev) commit"
 usage = '''
-arg "<target>" help="Target component (cli, plugin, all)" {
-  choices "cli" "plugin" "all"
-}
-arg "<version>" help="Development version for target or cli_version when all (e.g. 0.12.0-dev)"
-arg "[plugin_version]" help="Plugin development version when using all (e.g. 0.15.0-dev)"
+arg "<version>" help="Development plugin version, e.g. 0.15.1-dev"
 '''
 run = '''
-TARGET="${usage_target}"
-V1="${usage_version}"
-V2="${usage_plugin_version:-}"
+VER="${usage_version}"
 
-ensure_dev() {
-  local ver="$1"
-  if [[ "$ver" != *"-dev"* && "$ver" != *".dev"* ]]; then
-    echo "${ver}-dev"
-  else
-    echo "${ver}"
-  fi
-}
-
-BUMP_CLI=false
-BUMP_PLUGIN=false
-CLI_VER=""
-PLUGIN_VER=""
-
-case "$TARGET" in
-  cli)
-    BUMP_CLI=true
-    CLI_VER=$(ensure_dev "$V1")
-    ;;
-  plugin)
-    BUMP_PLUGIN=true
-    PLUGIN_VER=$(ensure_dev "$V1")
-    ;;
-  all)
-    if [ -z "$V2" ]; then
-      echo "Error: Both cli and plugin versions required for 'all'. Example: mise run bump-dev all 0.12.0-dev 0.15.0-dev"
-      exit 1
-    fi
-    BUMP_CLI=true
-    CLI_VER=$(ensure_dev "$V1")
-    BUMP_PLUGIN=true
-    PLUGIN_VER=$(ensure_dev "$V2")
-    ;;
-esac
-
-COMMIT_MSG="bump(dev):"
-
-if [ "$BUMP_CLI" = true ]; then
-  echo "Bumping omawarden to $CLI_VER..."
-  sed -i -E "s/^version = .*/version = \"$CLI_VER\"/" omawarden/Cargo.toml
-  (cd omawarden && cargo check --quiet)
-  git add omawarden/Cargo.toml omawarden/Cargo.lock
-  COMMIT_MSG="$COMMIT_MSG omawarden $CLI_VER"
+if [[ "$VER" != *"-dev"* && "$VER" != *".dev"* ]]; then
+  VER="${VER}-dev"
 fi
 
-if [ "$BUMP_PLUGIN" = true ]; then
-  echo "Bumping omarchy-bitwarden plugin to $PLUGIN_VER..."
-  sed -i -E "s/\"version\": .*/\"version\": \"$PLUGIN_VER\",/" manifest.json
-  git add manifest.json
-  if [ "$BUMP_CLI" = true ]; then
-    COMMIT_MSG="$COMMIT_MSG, omarchy-bitwarden $PLUGIN_VER"
-  else
-    COMMIT_MSG="$COMMIT_MSG omarchy-bitwarden $PLUGIN_VER"
-  fi
-fi
-
-git commit -m "$COMMIT_MSG"
-echo "Successfully created commit: $COMMIT_MSG"
+sed -i -E "s/\"version\": .*/\"version\": \"$VER\",/" manifest.json
+git add manifest.json
+git commit -m "bump(dev): omarchy-bitwarden $VER"
+echo "Successfully created commit: bump(dev): omarchy-bitwarden $VER"
 '''

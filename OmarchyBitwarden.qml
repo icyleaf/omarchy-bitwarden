@@ -4965,8 +4965,8 @@ Item {
             // omarchy-bitwarden project; anything else from the update feed
             // falls back to the constructed upstream tag URL.
             var releaseUrl = data.url || ""
-            if (!/^https:\/\/github\.com\/[^\/]+\/omarchy-bitwarden\//.test(releaseUrl)) {
-              releaseUrl = rawTag ? ("https://github.com/icyleaf/omarchy-bitwarden/releases/tag/" + rawTag) : ""
+            if (!/^https:\/\/github\.com\/[^\/]+\/omawarden\//.test(releaseUrl)) {
+              releaseUrl = rawTag ? ("https://github.com/omawarden/omawarden/releases/tag/" + rawTag) : ""
             }
             root.latestReleaseUrl = releaseUrl
             root.latestReleaseTitle = data.name || (cleanTag ? ("omawarden v" + cleanTag) : "")
