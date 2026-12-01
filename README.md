@@ -28,7 +28,7 @@ Powered by a dedicated pure Rust engine (`omawarden`), `omarchy-bitwarden` deliv
 | **System Quick Unlock**         | **Native Polkit / Biometrics integration** (unlock via fingerprint or system password after soft-lock; user key retained in `mlock` memory; wiped on hard lock/suspend) | Desktop biometrics (requires heavy Electron app resident) | None (always prompts for master password) |
 | **Desktop Theming & Palette**   | **Dynamic Adaptive Theming (`Commons.Color` + `StatusPalette`)** (zero hardcoded colors; seamless dark/light switching; WCAG contrast compliant) | Standard Dark/Light toggle         | None (terminal only)                                                         |
 | **Mutual TLS (mTLS)**          | **Native client cert authentication (PKCS#12 / PEM)**                | Requires system proxy configuration | None |
-| **Runtime Dependencies**       | **100% standalone binary** (Zero external deps)                      | Full Chromium/Node runtime         | Node.js environment required                                                 |
+| **Runtime Dependencies**       | **Single Rust binary** (no Node.js / Python / `bw` CLI; system `libsecret` + `wl-clipboard`) | Full Chromium/Node runtime         | Node.js environment required                                                 |
 
 ### Performance & Resource Benchmarks
 
@@ -70,7 +70,6 @@ The difference between them is not "CLI vs Desktop", but rather **the distinct d
 In the following scenarios, `rbw` holds clear advantages, allowing users to choose the best fit for their workflow:
 1. **Distribution Packaging & Maturity**: `rbw` is packaged in official repositories across Arch, Debian, Fedora, Alpine, NixOS, and macOS Homebrew for one-command installation. `omawarden` is primarily distributed via AUR and GitHub Releases, and is not yet in other official distribution repositories.
 2. **Headless & Server Compatibility**: `rbw` paired with `pinentry-curses` works seamlessly in pure TTYs, servers, or minimal Docker containers without Secret Service daemons. `omawarden` relies on system Secret Service keyrings for secure token persistence.
-3. **Interactive CLI Editing**: `rbw` provides `rbw edit` to open `$EDITOR` and modify vault items directly from the terminal. `omawarden` currently focuses on read, extract, copy, and generation workflows, and terminal-based vault item mutation is not yet supported (planned for future releases).
 
 ---
 
@@ -304,7 +303,7 @@ flowchart TD
 4. **Deterministic Master Key Zeroization (`zeroize`)**: All cryptographic keys (`SymmetricCryptoKey`), derived master keys, and intermediate crypto buffers implement `zeroize::ZeroizeOnDrop` to overwrite key memory with zeros upon drop. When the vault is locked, all decrypted vault records in daemon memory are immediately cleared and dropped.
 5. **Native FreeDesktop Secret Service Keyring Lifecycle**: Bearer tokens (`access_token`, `refresh_token`), API key secrets (`client_secret`), and active session tokens are stored securely inside the system Keyring (GNOME Keyring / KWallet / KeePassXC) via D-Bus Secret Service protocols. **The local cache file is a pure zero-knowledge ciphertext store with zero plaintext bearer tokens or master passwords on disk**. Immediate session destruction occurs on lock (<kbd>Ctrl</kbd>+<kbd>L</kbd>), screen-lock events (`hyprlock`/`swaylock`), or idle timeout.
 6. **Ephemeral Clipboard Auto-Clearing (30s TTL)**: When copying passwords, TOTP codes, card CVVs, or SSH private keys, sensitive values are piped directly to `wl-copy` without entering shell logs. A dedicated timer daemon automatically clears the Wayland clipboard after 30 seconds (configurable in Settings).
-7. **Zero External Runtime Dependencies**: 100% pure Rust binary. No external Node.js, Python, or official `bw` CLI binary is required at runtime.
+7. **No Node.js, Python or `bw` CLI at Runtime**: the engine and overlay ship as a single Rust binary. The packaged build still uses the system `libsecret` (Secret Service keyring) and `wl-clipboard` (`wl-copy`), plus optional `libfido2` for WebAuthn; there is no Electron, Node.js, Python or official `bw` CLI runtime.
 
 ---
 
@@ -495,14 +494,14 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 - [x] Quick favorite toggle (<kbd>Ctrl</kbd>+<kbd>B</kbd>, Inspector star icon, and Action Palette) across all five personal cipher types
 - [x] Mixed-version daemon capability negotiation (Schema v2 / v3) and fail-closed deserialization guard against data loss
 
-### Phase 6: Planned (Bitwarden CLI Parity & Vault Management)
+### Phase 6: In Progress (Bitwarden CLI Parity & Vault Management)
 
-- [ ] Folder management (`list`, `create`, `edit`, `delete`) in CLI and Overlay
-- [ ] Attachment upload & deletion (`omawarden attachment upload|delete`)
-- [ ] Script-friendly single-item getter (`omawarden vault get <target> [--field ...]`) outputting clean stdout/JSON
-- [ ] Login TOTP seed & URI match-rule editing in CLI (`vault edit`) and Overlay Inspector Form
-- [ ] Vault export & import (encrypted JSON, plaintext JSON, CSV)
-- [ ] Organization collection reassignment & shared cipher mutation
+- [x] Folder management (`list`, `create`, `edit`, `delete`) in CLI and Overlay
+- [x] Attachment upload & deletion (`omawarden attachment upload|delete`)
+- [x] Script-friendly single-item getter (`omawarden vault get <target> [--field ...]`) outputting clean stdout/JSON
+- [x] Login TOTP seed & URI match-rule editing in CLI (`vault edit`) and Overlay Inspector Form
+- [x] Vault export & import (encrypted JSON, plaintext JSON, CSV) via `omawarden vault export|import`
+- [x] Organization & Collection writes: create/edit/delete/restore shared ciphers, share and reassign Collections, permission-aware controls (ADR 0038)
 - [ ] Bitwarden Send (`omawarden send`) for ephemeral encrypted text & file sharing
 
 ### Phase 7: Future (Desktop Automation & Biometrics)

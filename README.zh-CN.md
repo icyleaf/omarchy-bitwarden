@@ -28,7 +28,7 @@
 | **系统快速解锁**     | **原生 Polkit / 生物识别集成**（软锁定后可通过指纹或系统登录密码快速解锁；用户密钥安全留存于 `mlock` 锁定内存，硬锁定/休眠时自动抹除） | 桌面端支持生物识别（需常驻庞大 Electron 应用） | 无（每次解锁均需输入主密码） |
 | **桌面主题与自适应** | **动态主题体系与 StatusPalette 状态调色板**（全面对齐 Omarchy 深色/浅色主题，零硬编码色值，严格遵循 WCAG 对比度标准） | 标准深色/浅色切换 | 无（纯终端输出） |
 | **双向 TLS (mTLS)**  | **原生支持客户端证书认证（PKCS#12 / PEM）**              | 需配置复杂系统反向代理代理 | 无 |
-| **运行时依赖**       | **100% 独立二进制**（零外部运行时依赖）                 | 完整的 Chromium/Node 运行环境  | 需要 Node.js 环境                                            |
+| **运行时依赖**       | **单一 Rust 二进制**（无需 Node.js / Python / `bw` CLI；系统提供 `libsecret` 与 `wl-clipboard`） | 完整的 Chromium/Node 运行环境  | 需要 Node.js 环境                                            |
 
 ### 性能基准测试与资源占用
 
@@ -70,7 +70,6 @@
 在以下场景中，`rbw` 具有明显优势，读者可根据自身需求合理选型：
 1. **发行版生态与打包成熟度**：`rbw` 已经进入 Arch、Debian、Fedora、Alpine、NixOS 等各大主流发行版的官方源，一行命令即可全局安装；`omawarden` 目前主要通过 AUR 和 GitHub 发布，尚未被各主流发行版官方源收录。
 2. **纯无头环境（Headless / Server）兼容性**：`rbw` 配合 `pinentry-curses` 在纯字符终端、服务器或没有 Secret Service 密钥环服务的极简容器中开箱即用；`omawarden` 强依赖桌面 Secret Service 密钥环服务实现安全存储。
-3. **终端内交互式条目编辑**：`rbw` 提供 `rbw edit` 等命令可随时唤起终端编辑器修改密码库；`omawarden` 目前主要聚焦于检索、提取、复制与生成流程，在终端内直接编辑写回远端的功能暂未支持（已列入后续规划）。
 
 ---
 
@@ -304,7 +303,7 @@ flowchart TD
 4. **确定性主密钥内存清零销毁（`zeroize`）**：所有对称加密密钥（`SymmetricCryptoKey`）、派生主密钥及中间密码学缓冲区均实现 `zeroize::ZeroizeOnDrop`，在使用结束或离开作用域时以零字节覆写内存。锁定密码库时会立即清空并释放常驻内存中的所有已解密条目。
 5. **原生 FreeDesktop 密钥环生命周期**：Bearer Token（Access/Refresh Token）、API 密钥（Client Secret）以及会话凭据均安全隔离于系统密钥环（GNOME Keyring / KWallet / KeePassXC）中。**本地缓存文件纯粹作为零知识密文存储，绝无任何明文 Bearer Token 或主密码落盘**。在手动锁定（<kbd>Ctrl</kbd>+<kbd>L</kbd>）、系统锁屏事件（`hyprlock`/`swaylock`）或闲置超时触发时，立即销毁密钥环中的会话并清空常驻内存。
 6. **阅后即焚剪贴板（30 秒 TTL 自动清除）**：复制密码、TOTP、信用卡安全码或 SSH 私钥时，内容直接管道传输至 `wl-copy` 而不进入 Shell 历史。专用定时器会在 30 秒后自动清空 Wayland 剪贴板（可在设置中自定义时长）。
-7. **零外部运行时依赖**：100% 纯 Rust 编译二进制文件。运行期无需安装 Node.js、Python 或官方 `bw` CLI。
+7. **运行期无需 Node.js、Python 或 `bw` CLI**：引擎与覆盖层以单一 Rust 二进制交付。打包版本仍使用系统 `libsecret`（Secret Service 密钥环）与 `wl-clipboard`（`wl-copy`），并可选用 `libfido2` 提供 WebAuthn；不依赖 Electron、Node.js、Python 或官方 `bw` CLI 运行时。
 
 ---
 
@@ -495,14 +494,14 @@ omawarden generate --passphrase -w 5 -s . --capitalize -c
 - [x] 快捷收藏切换（<kbd>Ctrl</kbd>+<kbd>B</kbd>、检查器星标按钮及动作面板），全覆盖 5 类个人 Cipher
 - [x] 混部版本守护进程能力协商（Schema v2 / v3）与严格反序列化校验，防止扩展字段静默丢弃
 
-### 阶段六：规划中（Bitwarden CLI 能力补齐与密码库管理）
+### 阶段六：进行中（Bitwarden CLI 能力补齐与密码库管理）
 
-- [ ] 文件夹（Folder）管理（CLI 与覆盖层支持列表、新建、重命名、删除）
-- [ ] 附件（Attachment）上传与删除（`omawarden attachment upload|delete`）
-- [ ] 面向脚本管道的单条目读取命令（`omawarden vault get <target> [--field ...]`），直接输出纯文本或 JSON
-- [ ] Login TOTP 密钥与 URI 匹配规则编辑（CLI `vault edit` 与覆盖层内嵌编辑表单）
-- [ ] 密码库导出与导入（加密 JSON、明文 JSON、CSV）
-- [ ] 组织集合重新归属与协作条目修改
+- [x] 文件夹（Folder）管理（CLI 与覆盖层支持列表、新建、重命名、删除）
+- [x] 附件（Attachment）上传与删除（`omawarden attachment upload|delete`）
+- [x] 面向脚本管道的单条目读取命令（`omawarden vault get <target> [--field ...]`），直接输出纯文本或 JSON
+- [x] Login TOTP 密钥与 URI 匹配规则编辑（CLI `vault edit` 与覆盖层内嵌编辑表单）
+- [x] 密码库导出与导入（加密 JSON、明文 JSON、CSV，`omawarden vault export|import`）
+- [x] 组织与集合写入：共享条目的新建/编辑/删除/恢复、共享与集合重新归属、权限感知控制（ADR 0038）
 - [ ] Bitwarden Send（`omawarden send`）阅后即焚加密文本/文件分享
 
 ### 阶段七：远期规划（系统自动化与生物识别）
