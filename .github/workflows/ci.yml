@@ -65,3 +65,4 @@ jobs:
         run: |
           python3 tests/test_workflow_action_pinning.py
           python3 tests/test_runner_scripts.py
+          python3 tests/test_release_pr_fallback.py
