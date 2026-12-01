@@ -74,10 +74,14 @@ class TestWorkflowActionPinning(unittest.TestCase):
         self.assertNotIn("omawarden-${CLI_VER}", content)
         self.assertNotIn("release-omawarden.yml", content)
 
-    def test_release_plugin_excludes_engine_paths(self):
-        content = (REPO_ROOT / ".github" / "workflows" / "release-plugin.yml").read_text(encoding="utf-8")
-        self.assertNotIn("--exclude-path", content, "engine paths no longer exist in this repository")
-        self.assertIn('tag-pattern "^omarchy-bitwarden-v?[0-9].*"', content)
+    def test_release_plugin_changelog_is_overlay_scoped(self):
+        for name in ("release-plugin.yml", "auto-release-pr.yml"):
+            content = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertNotIn("--exclude-path", content, "engine paths no longer exist in this repository")
+                self.assertIn('tag-pattern "^omarchy-bitwarden-v?[0-9].*"', content)
+                self.assertIn('--include-path "components/**"', content)
+                self.assertIn('--include-path "OmarchyBitwarden.qml"', content)
 
 
 if __name__ == "__main__":

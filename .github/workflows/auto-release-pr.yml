@@ -37,7 +37,7 @@ jobs:
         uses: orhun/git-cliff-action@4a4a951bc43fafe41cd2348d181853f52356bee7 # v4.4.2
         with:
           config: cliff.toml
-          args: --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --unreleased
+          args: --tag-pattern "^omarchy-bitwarden-v?[0-9].*" --include-path "OmarchyBitwarden.qml" --include-path "components/**" --include-path "scripts/**" --include-path "tests/**" --include-path "manifest.json" --include-path "README.md" --include-path "README.zh-CN.md" --unreleased
         env:
           OUTPUT: /tmp/plugin_changelog.md
           GITHUB_REPO: ${{ github.repository }}
