@@ -11,6 +11,9 @@
 
 ![Preview](preview.png)
 
+> [!IMPORTANT]
+> `omawarden` Rust 引擎与 CLI 已从当前仓库迁移至独立仓库 [`omawarden/omawarden`](https://github.com/omawarden/omawarden)，作为 [`github.com/omawarden`](https://github.com/omawarden) 多仓库生态拆分的一部分。本仓库现仅专注于 Omarchy Shell 的 QML 覆盖层插件。具体迁移详情请参见 [#393](https://github.com/omawarden/omarchy-bitwarden-plugin/issues/393)。
+
 ---
 
 ## 为什么选择 omarchy-bitwarden？

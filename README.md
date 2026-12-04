@@ -11,6 +11,9 @@ Powered by a dedicated pure Rust engine (`omawarden`), `omarchy-bitwarden` deliv
 
 ![Preview](preview.png)
 
+> [!IMPORTANT]
+> The `omawarden` Rust engine and CLI have been migrated out of this repository into [`omawarden/omawarden`](https://github.com/omawarden/omawarden) as part of the split into a multi-repository ecosystem under [`github.com/omawarden`](https://github.com/omawarden). This repository now focuses solely on the Omarchy Shell QML overlay plugin. See [#393](https://github.com/omawarden/omarchy-bitwarden-plugin/issues/393) for full migration details.
+
 ---
 
 ## Why omarchy-bitwarden?
